@@ -207,7 +207,7 @@ Automation_Architecture/
   - `remove_overlaps(modules: list[dict]) -> tuple[list[dict], list[str]]` (spec 6.1 step 3; returns notes) and `near_duplicates(modules: list[dict], threshold: float = 0.8) -> list[tuple[str, str, float]]` (`difflib.SequenceMatcher` on signature lists)
   - `read_manifest(raw_dir: str) -> list[dict] | None` (`journeys.json`)
   - `frames_of(action: dict) -> list[dict]` (`iframeXPath` → xpath strategy; else `iframeIndices` → `{"by": "index", "value": int}`; split on `,` for nesting)
-  - `placeholder_name(action: dict, used: set[str], collected_literals: set[str]) -> str` (snake_case of `safe_step_name(...)` → `id` (not dynamic) → `name` → `<tag>_<n>`; suffix `_2`… when used)
+  - `placeholder_name(action: dict, used: set[str]) -> str` (snake_case of `afcore.safe_step_name(action.get("stepName"), action.get("tagName"))` → `id` (not dynamic) → `name` → `<tag>_<n>`; suffix `_2`… when used)
   - `sanitize_url(url: str) -> str` (Safe Links unwrap, keep scheme+host+path)
   - `journey_to_module(journey: dict, module_id: str, source: str, used: set[str]) -> tuple[dict, dict, list[dict], dict]` → module, locators, parameters, drop counts
   - `build_stepdoc(paths: list[str], project: str, manifest: list[dict] | None = None) -> tuple[dict, str]` → **one** step doc for all files (`meta.status = "draft"`; order and module names from the manifest when given, else from `paths` plus a `Q-` asking the owner to confirm the order; then `remove_overlaps`; each near-duplicate pair → `Q-`) and intake-notes Markdown (sources, sanitized URLs, drop counts, overlaps replaced by calls, near-duplicates, parameterized/dropped strategies, `custom` steps, open questions)
