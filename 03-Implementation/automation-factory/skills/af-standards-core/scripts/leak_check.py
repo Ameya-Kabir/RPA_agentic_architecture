@@ -4,17 +4,20 @@
 Usage: python -I -B leak_check.py <project_root> [--raw <dir>]
 
 Collects recorded values from raw inputs (default <root>/01-Resources/raw): journey `value`s, text literals
-in xPath/allPossibleXPaths predicates that classify_text replaces, `linkText` visible text that classify_text
-replaces, dynamic attribute values, unsafe `stepName`s, and HTML `value` attributes / replaced text nodes.
-Then searches every text file of the project (outside raw/target/.git) for each value.
+in xPath/allPossibleXPaths/iframeXPath predicates that classify_text replaces, `linkText` visible text that
+classify_text replaces, dynamic attribute values, unsafe `stepName`s, URL query/fragment parameter values (Safe
+Links unwrapped), and HTML `value` attributes / replaced text nodes. Then searches every text file of the project
+(outside raw/target/.git) for each value, also in its JSON-escaped, HTML-escaped and URL-encoded forms.
 Findings name the file and `recorded value #k (length n)`; the value itself is never printed.
 """
 import argparse
 import html as htmlmod
 import html.parser
+import json
 import os
 import re
 import sys
+import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import afcore  # noqa: E402
@@ -27,7 +30,10 @@ TEXT_EXTS = (".json", ".md", ".java", ".html", ".htm", ".txt", ".xml", ".propert
              ".yaml", ".yml", ".psw", ".psp", ".js", ".ts", ".py")
 SKIP_DIRS = ("target", ".git", "raw")
 _ATTR_FIELDS = ("id", "name", "className")
-_XPATH_FIELDS = ("xPath",)
+_XPATH_FIELDS = ("xPath", "iframeXPath")
+_URL_FIELDS = ("URL",)
+_SAFELINKS_HOST = "safelinks.protection.outlook.com"
+_MAX_UNWRAP = 3
 _XPATH_LIST_FIELDS = ("allPossibleXPaths",)
 _VOID = frozenset(("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
                    "param", "source", "track", "wbr"))
@@ -98,6 +104,29 @@ def _collect_xpath(out, xpath, default_tag):
             _add(out, lit)
 
 
+def _query_parts(url):
+    """(host, query, fragment) of `url`; falls back to plain splitting when urlsplit rejects it."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        return (parts.hostname or "").lower(), parts.query, parts.fragment
+    except ValueError:
+        rest, _, frag = url.partition("#")
+        return "", rest.partition("?")[2], frag
+
+
+def _collect_url(out, url, depth=0):
+    """URL-decoded query and fragment parameter values; a Safe Links `url` parameter is unwrapped too."""
+    if not isinstance(url, str) or depth > _MAX_UNWRAP:
+        return
+    host, query, fragment = _query_parts(url.strip())
+    safelinks = host == _SAFELINKS_HOST or host.endswith("." + _SAFELINKS_HOST)
+    for part in (query, fragment):
+        for key, val in urllib.parse.parse_qsl(part, keep_blank_values=False):
+            _add(out, val)
+            if safelinks and key.lower() == "url":
+                _collect_url(out, val, depth + 1)
+
+
 class _TextParser(html.parser.HTMLParser):
     """Collect (innermost tag, text) for text nodes and every `value` attribute; skip script/style/comments."""
 
@@ -146,6 +175,8 @@ def collect_from_journey(journey):
     out = set()
     if not isinstance(journey, dict):
         return out
+    for f in _URL_FIELDS:
+        _collect_url(out, journey.get(f))
     actions = journey.get("actions")
     if not isinstance(actions, list):
         return out
@@ -153,6 +184,8 @@ def collect_from_journey(journey):
         if not isinstance(ev, dict):
             continue
         _add(out, ev.get("value"))
+        for f in _URL_FIELDS:
+            _collect_url(out, ev.get(f))
         tag_name = ev.get("tagName")
         default_tag = tag_name.lower() if isinstance(tag_name, str) and tag_name.strip() else "*"
         for f in _XPATH_FIELDS:
@@ -215,9 +248,20 @@ def _norm(path):
     return os.path.normcase(os.path.abspath(path))
 
 
+def search_forms(value):
+    """The value plus its JSON-escaped (ASCII and non-ASCII), HTML-escaped and URL-encoded forms."""
+    forms = {value,
+             json.dumps(value)[1:-1],
+             json.dumps(value, ensure_ascii=False)[1:-1],
+             htmlmod.escape(value, quote=True),
+             urllib.parse.quote(value, safe="")}
+    return sorted(forms, key=lambda f: (f != value, f))
+
+
 def scan(project_root, values, exclude=()):
-    """LK1 error per (file, value) pair found in a text file outside raw/target/.git and `exclude` dirs."""
+    """LK1 error per (file, value) pair found, raw or escaped, in a text file outside raw/target/.git/`exclude`."""
     ordered = sorted(values)
+    forms = [search_forms(v) for v in ordered]
     excl = [_norm(os.path.join(project_root, "01-Resources", "raw"))] + [_norm(e) for e in exclude]
     findings = []
     if not ordered:
@@ -233,10 +277,17 @@ def scan(project_root, values, exclude=()):
         except OSError:
             findings.append(Finding("LK0", "error", rel, "file could not be read"))
             continue
-        for k, v in enumerate(ordered, 1):
-            if v in text:
+        for k, (v, fs) in enumerate(zip(ordered, forms), 1):
+            if any(f in text for f in fs):
                 findings.append(Finding("LK1", "error", rel, "recorded value #%d (length %d) found" % (k, len(v))))
     return findings
+
+
+def _display_path(path, root, raw):
+    """`path` relative to the project root when inside it, else relative to the raw dir; never absolute."""
+    np, nroot = _norm(path), _norm(root)
+    base = root if np.startswith(nroot + os.sep) else raw
+    return os.path.relpath(os.path.abspath(path), os.path.abspath(base)).replace(os.sep, "/")
 
 
 def main(argv):
@@ -248,7 +299,8 @@ def main(argv):
     try:
         values = collect_recorded_values(raw)
     except RawInputError as e:
-        return afcore.report([Finding("LK0", "error", e.path, "raw input could not be parsed")])
+        return afcore.report([Finding("LK0", "error", _display_path(e.path, args.project_root, raw),
+                                      "raw input could not be parsed")])
     return afcore.report(scan(args.project_root, values, exclude=(raw,)))
 
 

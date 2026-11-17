@@ -6,10 +6,12 @@ import shutil
 import sys
 import tempfile
 import unittest
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 import leak_check  # noqa: E402
+from html import escape as html_escape  # noqa: E402
 
 # Synthetic recorded values only (invented for these tests).
 OTP = "735-9921"
@@ -94,6 +96,30 @@ class CollectJourneyTests(unittest.TestCase):
             event(tagName="A", linkText="&lt;b&gt;%s&lt;/b&gt;" % EMAIL)))
         # "LOG IN" passes classify_text as link text (kept by the sanitizer), so it is not recorded data
         self.assertEqual(got, {"Ref 4471-22", EMAIL})
+
+    def test_iframe_xpath_literals_collected(self):
+        got = leak_check.collect_from_journey(journey(
+            event(iframeXPath="//iframe[@id='frame_77812']"),
+            event(iframeXPath="//iframe[@title='Jane Roe Chart']"),
+            event(iframeXPath="//iframe[@id='Login2FA-IFrame']"),
+            event(iframeXPath="//*[@name='Login2FA-IFrame']")))
+        self.assertEqual(got, {"frame_77812", "Jane Roe Chart"})
+
+    def test_url_query_values_collected(self):
+        j = {"URL": "https://portal.example.test/view.asp?mrn=MRN%2044102&name=Jane+Roe&x=1&flag=true&e="
+                    "#tab=Visit%20Notes", "actions": []}
+        self.assertEqual(leak_check.collect_from_journey(j), {"MRN 44102", "Jane Roe", "Visit Notes"})
+        self.assertEqual(leak_check.collect_from_journey({"URL": "https://portal.example.test/a#top"}), set())
+        self.assertEqual(leak_check.collect_from_journey({"URL": "http://[bad/x?k=Rowan%20Pike"}), {"Rowan Pike"})
+
+    def test_safelinks_inner_query_collected(self):
+        inner = "https://mail.example.test/open?user=pat.doe%40mail.example.test&sdata=AbCdEf123#ref=Zz99Qq"
+        outer = ("https://nam02.safelinks.protection.outlook.com/?url=" + urllib.parse.quote(inner, safe="")
+                 + "&data=05%7C01%7Cqx&reserved=0")
+        got = leak_check.collect_from_journey({"URL": outer, "actions": []})
+        for v in ("pat.doe@mail.example.test", "AbCdEf123", "Zz99Qq", "05|01|qx", inner):
+            self.assertIn(v, got)
+        self.assertNotIn("0", got)
 
     def test_missing_fields_and_bad_shapes(self):
         self.assertEqual(leak_check.collect_from_journey({}), set())
@@ -235,6 +261,40 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("LK0 error", out)
         self.assertNotIn(USER, out)
+
+    def test_escaped_forms_detected(self):
+        quoted, amp, mail = 'Jane "JR" Roe', "Tom & Jerry's", "pat.doe@mail.example.test"
+        self.write("01-Resources/raw/esc.json", json.dumps(journey(
+            event(value=quoted), event(value=amp), event(value=mail))))
+        self.write("a.json", json.dumps({"v": quoted}))
+        self.write("b.html", "<p>%s</p>" % html_escape(amp))
+        self.write("c.txt", "https://x.example.test/?u=" + urllib.parse.quote(mail, safe=""))
+        self.write("d.md", "%s and %s" % (amp, html_escape(amp)))
+        for rel in ("a.json", "b.html", "c.txt"):
+            with open(self.p(rel), encoding="utf-8") as f:
+                body = f.read()
+            self.assertFalse(any(v in body for v in (quoted, amp, mail)), rel)
+        vals = leak_check.collect_recorded_values(self.p("01-Resources/raw"))
+        fs = leak_check.scan(self.root, vals)
+        self.assertEqual(sorted(f.path for f in fs), ["a.json", "b.html", "c.txt", "d.md"])
+        code, out = self.run_cli(self.root)
+        for v in (quoted, amp, mail, json.dumps(quoted)[1:-1], html_escape(amp),
+                  urllib.parse.quote(mail, safe="")):
+            self.assertNotIn(v, out)
+
+    def test_lk0_path_relative(self):
+        self.write("01-Resources/raw/sub/broken.json", "{")
+        code, out = self.run_cli(self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("LK0 error 01-Resources/raw/sub/broken.json: raw input could not be parsed", out)
+        other = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(os.path.join(other, "deep"))
+        with open(os.path.join(other, "deep", "bad.json"), "w", encoding="utf-8") as f:
+            f.write("[")
+        code, out = self.run_cli(self.root, "--raw", other)
+        self.assertEqual(code, 1)
+        self.assertIn("LK0 error deep/bad.json: raw input could not be parsed", out)
+        self.assertNotIn(self.tmp, out)
 
     def test_bracket_path(self):
         self.assertIn("[", self.root)
