@@ -74,6 +74,23 @@ class AfcoreTests(unittest.TestCase):
         self.assertEqual(c("a", "x@y.org"), "replace")
         self.assertEqual(c("label", "a" * 41), "replace")
         self.assertEqual(c("label", "a" * 40), "keep")
+        # link text is data (patient rows are links): <a> is not a keep tag
+        self.assertEqual(c("a", "LOG IN"), "replace")
+        self.assertEqual(c("A", "Jane Roe"), "replace")
+
+    def test_safe_step_name(self):
+        s = afcore.safe_step_name
+        for tag in ("INPUT", "select", "TextArea", "BUTTON", "label", "TH", "LEGEND", "option", "H1", "h6"):
+            self.assertEqual(s("User ID", tag), "User ID", tag)
+        for tag in ("TD", "A", "DIV", "SPAN", "", None, "h7"):
+            self.assertIsNone(s("User ID", tag), tag)
+        self.assertIsNone(s("Jane Roe 0412", "INPUT"))
+        self.assertIsNone(s("x@y.org", "INPUT"))
+        self.assertIsNone(s(" User ID", "INPUT"))
+        self.assertIsNone(s("A" + "b" * 31, "INPUT"))
+        self.assertEqual(s("A" + "b" * 30, "INPUT"), "A" + "b" * 30)
+        self.assertIsNone(s(None, "INPUT"))
+        self.assertIsNone(s(42, "INPUT"))
 
     def test_is_dynamic_id(self):
         self.assertTrue(afcore.is_dynamic_id("row_48213"))

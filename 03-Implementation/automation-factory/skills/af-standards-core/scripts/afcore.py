@@ -26,8 +26,12 @@ PARAM_RE = re.compile(r"\$\{([a-z][a-z0-9_]*)(?:\.[a-z0-9_]+)?\}")
 
 Finding = collections.namedtuple("Finding", "code severity path message")
 
+# <a> is not a keep tag: link text is data (patient rows are links).
 _KEEP_TAGS = frozenset(("label", "button", "th", "legend", "option", "title",
-                        "h1", "h2", "h3", "h4", "h5", "h6", "a"))
+                        "h1", "h2", "h3", "h4", "h5", "h6"))
+_STEP_NAME_TAGS = frozenset(("input", "select", "textarea", "button", "label", "th", "legend", "option",
+                             "h1", "h2", "h3", "h4", "h5", "h6"))
+_STEP_NAME_RE = re.compile(r"[A-Za-z][A-Za-z ]{0,30}")
 
 
 def load_json(path):
@@ -77,7 +81,7 @@ def walk_files(root, exts, skip_dirs=("target", ".git", "raw")):
 
 
 def classify_text(tag, text):
-    """'keep' only for label-like tags, <= 40 chars, no digit, no '@'; else 'replace'."""
+    """'keep' only for label-like tags (not <a>), <= 40 chars, no digit, no '@'; else 'replace'."""
     t = (text or "").strip()
     if (tag or "").lower() in _KEEP_TAGS and len(t) <= 40 \
             and not any(c.isdigit() for c in t) and "@" not in t:
@@ -95,3 +99,16 @@ def is_dynamic_id(value):
     if _DIGITS_RE.search(v):
         return True
     return any(any(c.isdigit() for c in m.group(0)) for m in _HEX_RE.finditer(v))
+
+
+def safe_step_name(step_name, tag_name):
+    """The recorder's stepName when it can be trusted as a name, else None.
+
+    Trusted only on form/label elements (INPUT, SELECT, TEXTAREA, BUTTON, LABEL, TH, LEGEND, OPTION, H1-H6)
+    and when it matches ^[A-Za-z][A-Za-z ]{0,30}$. On other elements the step name is usually clicked content.
+    """
+    if not isinstance(step_name, str) or not isinstance(tag_name, str):
+        return None
+    if tag_name.lower() not in _STEP_NAME_TAGS or not _STEP_NAME_RE.fullmatch(step_name):
+        return None
+    return step_name

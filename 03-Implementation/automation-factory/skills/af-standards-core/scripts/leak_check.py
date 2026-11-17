@@ -3,16 +3,24 @@
 
 Usage: python -I -B leak_check.py <project_root> [--raw <dir>]
 
-Collects recorded values from raw inputs (default <root>/01-Resources/raw): journey `value`s, text literals
-in xPath/allPossibleXPaths/iframeXPath predicates that classify_text replaces, `linkText` visible text that
-classify_text replaces, dynamic attribute values, unsafe `stepName`s, URL query/fragment parameter values (Safe
-Links unwrapped), and HTML `value` attributes / replaced text nodes. Then searches every text file of the project
-(outside raw/target/.git) for each value, also in its JSON-escaped, HTML-escaped and URL-encoded forms.
+Collects recorded values (spec section 12) from raw inputs (default <root>/01-Resources/raw):
+- journeys: `value`s; text and text-like attribute literals (text(), contains, @title, @aria-label, @alt,
+  @placeholder) in xPath/allPossibleXPaths/iframeXPath that classify_text replaces; every @value literal; other
+  dynamic attribute literals; `linkText` visible text that classify_text("a", ...) replaces; dynamic
+  id/name/className values and tokens; stepNames that safe_step_name rejects; URL query/fragment values (decoded
+  and raw, Safe Links unwrapped) and dynamic path / route-fragment segments;
+- HTML: `value` attributes, replaced text nodes (also whitespace-collapsed), replaced title/aria-label/alt/
+  placeholder text, href/src URL values, dynamic id / class tokens / data-* values.
+Values shorter than 4 chars and true/false/null/none are ignored. Then every text file of the project (outside
+raw/target/.git/node_modules/.venv/__pycache__) is searched for each value, raw or JSON/HTML/XML/URL-escaped.
 Findings name the file and `recorded value #k (length n)`; the value itself is never printed.
+LK0 unreadable input, LK1 leak, LK2 nothing to check against (warn by default, error with --raw).
 """
 import argparse
+import codecs
 import html as htmlmod
 import html.parser
+import inspect
 import json
 import os
 import re
@@ -25,16 +33,18 @@ from afcore import Finding  # noqa: E402
 
 MIN_LEN = 4
 _IGNORED = frozenset(("true", "false", "null", "none"))
-STEPNAME_RE = re.compile(r"[A-Za-z][A-Za-z ]{0,30}")
 TEXT_EXTS = (".json", ".md", ".java", ".html", ".htm", ".txt", ".xml", ".properties", ".csv",
              ".yaml", ".yml", ".psw", ".psp", ".js", ".ts", ".py")
-SKIP_DIRS = ("target", ".git", "raw")
+SKIP_DIRS = tuple(inspect.signature(afcore.walk_files).parameters["skip_dirs"].default) + (
+    "node_modules", ".venv", "__pycache__")
 _ATTR_FIELDS = ("id", "name", "className")
 _XPATH_FIELDS = ("xPath", "iframeXPath")
+_XPATH_LIST_FIELDS = ("allPossibleXPaths",)
 _URL_FIELDS = ("URL",)
+_TEXT_ATTRS = frozenset(("title", "aria-label", "alt", "placeholder"))
+_URL_ATTRS = frozenset(("href", "src"))
 _SAFELINKS_HOST = "safelinks.protection.outlook.com"
 _MAX_UNWRAP = 3
-_XPATH_LIST_FIELDS = ("allPossibleXPaths",)
 _VOID = frozenset(("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
                    "param", "source", "track", "wbr"))
 _SKIP_TEXT = frozenset(("script", "style"))
@@ -44,11 +54,11 @@ _ATTR_BEFORE_RE = re.compile(r"@([\w:.-]+)\s*(?:!=|=|,)\s*$")
 
 
 class RawInputError(ValueError):
-    """A raw input could not be parsed. Carries only the file path, never content."""
+    """A raw input could not be read or parsed. Carries only the file path, never content."""
 
-    def __init__(self, path):
-        super().__init__("raw input could not be parsed: %s" % path)
-        self.path = path
+    def __init__(self, path, reason):
+        super().__init__("raw input could not be %s: %s" % (reason, path))
+        self.path, self.reason = path, reason
 
 
 def _add(out, value):
@@ -63,10 +73,24 @@ def _add(out, value):
         out.add(v)
 
 
+def _add_dynamic(out, value, whole=True):
+    """The whole value (if `whole`) and each whitespace-separated token, when is_dynamic_id."""
+    if not isinstance(value, str):
+        return
+    if whole and afcore.is_dynamic_id(value):
+        _add(out, value)
+    for tok in value.split():
+        if afcore.is_dynamic_id(tok):
+            _add(out, tok)
+
+
+# ---------------------------------------------------------------- XPath literals
+
 def xpath_literals(xpath, default_tag):
     """Yield (kind, tag, literal) for each quoted literal inside a predicate of `xpath`.
 
-    kind is "text" for text()/./normalize-space literals and @title, "attr" for other attribute literals.
+    kind: "text" for text()/./normalize-space literals and text-like attributes (@title, @aria-label, @alt,
+    @placeholder); "value" for @value; "attr" for other attribute literals.
     tag is the step name owning the innermost predicate; '*' or none falls back to `default_tag`.
     """
     stack, i, n = [], 0, len(xpath)
@@ -77,11 +101,15 @@ def xpath_literals(xpath, default_tag):
             if end < 0:
                 end = n
             if stack:
-                lit = xpath[i + 1:end]
                 m = _ATTR_BEFORE_RE.search(xpath, 0, i)
                 attr = m.group(1).lower() if m else None
-                kind = "text" if attr in (None, "title") else "attr"
-                yield kind, stack[-1], lit
+                if attr is None or attr in _TEXT_ATTRS:
+                    kind = "text"
+                elif attr == "value":
+                    kind = "value"
+                else:
+                    kind = "attr"
+                yield kind, stack[-1], xpath[i + 1:end]
             i = end + 1
             continue
         if c == "[":
@@ -97,54 +125,84 @@ def _collect_xpath(out, xpath, default_tag):
     if not isinstance(xpath, str):
         return
     for kind, tag, lit in xpath_literals(xpath, default_tag):
-        if kind == "text":
+        if kind == "value":
+            _add(out, lit)
+        elif kind == "text":
             if afcore.classify_text(tag, lit) == "replace":
                 _add(out, lit)
         elif afcore.is_dynamic_id(lit):
             _add(out, lit)
 
 
-def _query_parts(url):
-    """(host, query, fragment) of `url`; falls back to plain splitting when urlsplit rejects it."""
+# ---------------------------------------------------------------- URLs
+
+def _url_parts(url):
+    """(host, path, query, fragment); falls back to plain splitting when urlsplit rejects the URL."""
     try:
         parts = urllib.parse.urlsplit(url)
-        return (parts.hostname or "").lower(), parts.query, parts.fragment
+        return (parts.hostname or "").lower(), parts.path, parts.query, parts.fragment
     except ValueError:
         rest, _, frag = url.partition("#")
-        return "", rest.partition("?")[2], frag
+        path, _, query = rest.partition("?")
+        return "", path, query, frag
+
+
+def _collect_query(out, query, safelinks, depth):
+    for key, val in urllib.parse.parse_qsl(query, keep_blank_values=False):
+        _add(out, val)
+        if safelinks and key.lower() == "url":
+            _collect_url(out, val, depth + 1)
+    for pair in query.split("&"):
+        if "=" in pair:
+            _add(out, pair.split("=", 1)[1])  # raw, as written
+
+
+def _collect_segments(out, path):
+    for seg in path.split("/"):
+        if seg and afcore.is_dynamic_id(seg):
+            _add(out, seg)
+            dec = urllib.parse.unquote(seg)
+            if afcore.is_dynamic_id(dec):
+                _add(out, dec)
 
 
 def _collect_url(out, url, depth=0):
-    """URL-decoded query and fragment parameter values; a Safe Links `url` parameter is unwrapped too."""
+    """Query/fragment parameter values (decoded and raw), dynamic path and route-fragment segments.
+
+    A Safe Links `url` parameter is unwrapped and collected the same way.
+    """
     if not isinstance(url, str) or depth > _MAX_UNWRAP:
         return
-    host, query, fragment = _query_parts(url.strip())
+    host, path, query, fragment = _url_parts(url.strip())
     safelinks = host == _SAFELINKS_HOST or host.endswith("." + _SAFELINKS_HOST)
-    for part in (query, fragment):
-        for key, val in urllib.parse.parse_qsl(part, keep_blank_values=False):
-            _add(out, val)
-            if safelinks and key.lower() == "url":
-                _collect_url(out, val, depth + 1)
+    _collect_segments(out, path)
+    _collect_query(out, query, safelinks, depth)
+    route, sep, frag_query = fragment.partition("?")
+    if sep:
+        _collect_segments(out, route)
+        _collect_query(out, frag_query, safelinks, depth)
+    elif "=" in route:
+        _collect_query(out, route, safelinks, depth)
+    else:
+        _collect_segments(out, route)
 
 
-class _TextParser(html.parser.HTMLParser):
-    """Collect (innermost tag, text) for text nodes and every `value` attribute; skip script/style/comments."""
+# ---------------------------------------------------------------- HTML
+
+class _PageParser(html.parser.HTMLParser):
+    """Collect (innermost tag, text) for text nodes and (tag, attrs) per element; skip script/style/comments."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.stack, self.texts, self.values = [], [], []
+        self.stack, self.texts, self.elements = [], [], []
 
     def handle_starttag(self, tag, attrs):
-        for k, v in attrs:
-            if k == "value" and v is not None:
-                self.values.append(v)
+        self.elements.append((tag, attrs))
         if tag not in _VOID:
             self.stack.append(tag)
 
     def handle_startendtag(self, tag, attrs):
-        for k, v in attrs:
-            if k == "value" and v is not None:
-                self.values.append(v)
+        self.elements.append((tag, attrs))
 
     def handle_endtag(self, tag):
         if tag in self.stack:
@@ -159,7 +217,7 @@ class _TextParser(html.parser.HTMLParser):
 
 
 def _parse_html(text):
-    p = _TextParser()
+    p = _PageParser()
     p.feed(text)
     p.close()
     return p
@@ -169,6 +227,8 @@ def _visible_text(markup):
     p = _parse_html(htmlmod.unescape(markup))
     return " ".join(" ".join(t for _, t in p.texts).split())
 
+
+# ---------------------------------------------------------------- collectors
 
 def collect_from_journey(journey):
     """Recorded values of one AE recorder journey (dict with an `actions` list)."""
@@ -201,31 +261,43 @@ def collect_from_journey(journey):
             if afcore.classify_text("a", text) == "replace":
                 _add(out, text)
         for f in _ATTR_FIELDS:
-            v = ev.get(f)
-            if isinstance(v, str) and afcore.is_dynamic_id(v):
-                _add(out, v)
+            _add_dynamic(out, ev.get(f))
         step = ev.get("stepName")
-        if isinstance(step, str) and not STEPNAME_RE.fullmatch(step):
+        if isinstance(step, str) and afcore.safe_step_name(step, tag_name) is None:
             _add(out, step)
     return out
 
 
 def collect_from_html(text):
-    """Recorded values of one captured HTML page: `value` attributes and text nodes classify_text replaces."""
+    """Recorded values of one captured HTML page (see module docstring)."""
     out = set()
     p = _parse_html(text)
-    for v in p.values:
-        _add(out, v)
+    for tag, attrs in p.elements:
+        for k, v in attrs:
+            if v is None:
+                continue
+            if k == "value":
+                _add(out, v)
+            elif k in _TEXT_ATTRS:
+                if afcore.classify_text(tag, v) == "replace":
+                    _add(out, v)
+            elif k in _URL_ATTRS:
+                _collect_url(out, v)
+            elif k == "id" or k.startswith("data-"):
+                _add_dynamic(out, v)
+            elif k == "class":
+                _add_dynamic(out, v, whole=False)
     for tag, t in p.texts:
         if afcore.classify_text(tag, t) == "replace":
             _add(out, t)
+            _add(out, " ".join(t.split()))
     return out
 
 
 def collect_recorded_values(raw_dir):
     """Union of recorded values over every .json journey and .html/.htm page under `raw_dir`.
 
-    Raises RawInputError (naming only the file) when a .json input cannot be parsed: fail closed.
+    Raises RawInputError (naming only the file) when an input cannot be read or parsed: fail closed.
     """
     out = set()
     if not os.path.isdir(raw_dir):
@@ -234,46 +306,74 @@ def collect_recorded_values(raw_dir):
         if path.lower().endswith(".json"):
             try:
                 data = afcore.load_json(path)
-            except (ValueError, OSError):
-                raise RawInputError(path) from None
+            except OSError:
+                raise RawInputError(path, "read") from None
+            except ValueError:
+                raise RawInputError(path, "parsed") from None
             for j in (data if isinstance(data, list) else [data]):
                 out |= collect_from_journey(j)
         else:
-            with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
-                out |= collect_from_html(f.read())
+            try:
+                with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
+                    page = f.read()
+            except OSError:
+                raise RawInputError(path, "read") from None
+            out |= collect_from_html(page)
     return out
 
+
+# ---------------------------------------------------------------- scan
 
 def _norm(path):
     return os.path.normcase(os.path.abspath(path))
 
 
+def _is_within(path, parent):
+    """True when `path` equals `parent` or lies below it (normalized)."""
+    np, pp = _norm(path), _norm(parent)
+    return np == pp or np.startswith(pp if pp.endswith(os.sep) else pp + os.sep)
+
+
 def search_forms(value):
-    """The value plus its JSON-escaped (ASCII and non-ASCII), HTML-escaped and URL-encoded forms."""
+    """The value plus its JSON-escaped (ASCII and non-ASCII), HTML/XML-escaped and URL-encoded forms."""
+    esc = htmlmod.escape(value, quote=True)
     forms = {value,
              json.dumps(value)[1:-1],
              json.dumps(value, ensure_ascii=False)[1:-1],
-             htmlmod.escape(value, quote=True),
-             urllib.parse.quote(value, safe="")}
+             esc,
+             esc.replace("&#x27;", "&apos;"),
+             esc.replace("&#x27;", "&#39;"),
+             htmlmod.escape(value, quote=False),
+             urllib.parse.quote(value, safe=""),
+             urllib.parse.quote_plus(value, safe="")}
     return sorted(forms, key=lambda f: (f != value, f))
 
 
+def _read_text(path):
+    """Decode a scanned file: UTF-32/UTF-16 by BOM, else UTF-8 (BOM optional); undecodable bytes replaced."""
+    with open(path, "rb") as f:
+        data = f.read()
+    if data.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
+        return data.decode("utf-32", errors="replace")
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return data.decode("utf-16", errors="replace")
+    return data.decode("utf-8-sig", errors="replace")
+
+
 def scan(project_root, values, exclude=()):
-    """LK1 error per (file, value) pair found, raw or escaped, in a text file outside raw/target/.git/`exclude`."""
+    """LK1 error per (file, value) pair found, raw or escaped, in a text file outside the skipped dirs."""
     ordered = sorted(values)
     forms = [search_forms(v) for v in ordered]
-    excl = [_norm(os.path.join(project_root, "01-Resources", "raw"))] + [_norm(e) for e in exclude]
+    excl = [os.path.join(project_root, "01-Resources", "raw")] + list(exclude)
     findings = []
     if not ordered:
         return findings
     for path in afcore.walk_files(project_root, TEXT_EXTS, skip_dirs=SKIP_DIRS):
-        np = _norm(path)
-        if any(np == e or np.startswith(e + os.sep) for e in excl):
+        if any(_is_within(path, e) for e in excl):
             continue
         rel = os.path.relpath(path, project_root).replace(os.sep, "/")
         try:
-            with open(path, "r", encoding="utf-8", errors="replace") as f:
-                text = f.read()
+            text = _read_text(path)
         except OSError:
             findings.append(Finding("LK0", "error", rel, "file could not be read"))
             continue
@@ -283,11 +383,39 @@ def scan(project_root, values, exclude=()):
     return findings
 
 
-def _display_path(path, root, raw):
-    """`path` relative to the project root when inside it, else relative to the raw dir; never absolute."""
-    np, nroot = _norm(path), _norm(root)
-    base = root if np.startswith(nroot + os.sep) else raw
-    return os.path.relpath(os.path.abspath(path), os.path.abspath(base)).replace(os.sep, "/")
+# ---------------------------------------------------------------- driver
+
+def _relative(path, base):
+    """`path` relative to `base` with '/' separators; the base name when no relative path exists."""
+    try:
+        return os.path.relpath(os.path.abspath(path), os.path.abspath(base)).replace(os.sep, "/")
+    except ValueError:  # different drive
+        return os.path.basename(os.path.normpath(path))
+
+
+def _display_input(path, root, raw):
+    """A raw input file relative to the project root when inside it, else relative to the raw dir."""
+    return _relative(path, root if _is_within(path, root) else raw)
+
+
+def check(project_root, raw_dir=None):
+    """All findings for `project_root`. LK2 (warn, or error when `raw_dir` is given) when nothing can be checked."""
+    explicit = raw_dir is not None
+    raw = raw_dir if explicit else os.path.join(project_root, "01-Resources", "raw")
+    sev = "error" if explicit else "warn"
+    shown = _relative(raw, project_root)
+    if not os.path.isdir(raw):
+        return [Finding("LK2", sev, shown, "raw input folder not found or not a folder")]
+    if _is_within(project_root, raw):
+        return [Finding("LK2", sev, shown, "raw input folder contains the project root")]
+    try:
+        values = collect_recorded_values(raw)
+    except RawInputError as e:
+        return [Finding("LK0", "error", _display_input(e.path, project_root, raw),
+                        "raw input could not be %s" % e.reason)]
+    if not values:
+        return [Finding("LK2", sev, shown, "no recorded values collected from raw input folder")]
+    return scan(project_root, values, exclude=(raw,))
 
 
 def main(argv):
@@ -295,13 +423,7 @@ def main(argv):
     ap.add_argument("project_root")
     ap.add_argument("--raw", help="raw input folder (default <project_root>/01-Resources/raw)")
     args = ap.parse_args(argv[1:])
-    raw = args.raw or os.path.join(args.project_root, "01-Resources", "raw")
-    try:
-        values = collect_recorded_values(raw)
-    except RawInputError as e:
-        return afcore.report([Finding("LK0", "error", _display_path(e.path, args.project_root, raw),
-                                      "raw input could not be parsed")])
-    return afcore.report(scan(args.project_root, values, exclude=(raw,)))
+    return afcore.report(check(args.project_root, args.raw))
 
 
 if __name__ == "__main__":

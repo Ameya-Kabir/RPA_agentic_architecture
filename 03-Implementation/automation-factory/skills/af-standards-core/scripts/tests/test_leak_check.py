@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 import urllib.parse
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -20,7 +21,7 @@ EMAIL = "pat.doe@mail.example.test"
 
 
 def event(**kw):
-    base = {"eventType": "Web Click", "tagName": "INPUT", "stepName": "User ID"}
+    base = {"eventType": "Web Click", "tagName": "INPUT"}
     base.update(kw)
     return base
 
@@ -47,19 +48,15 @@ class CollectJourneyTests(unittest.TestCase):
     def test_text_predicate_literals_collected(self):
         got = leak_check.collect_from_journey(journey(event(
             xPath="//td[text()='Visit 2026-01-02']",
-            allPossibleXPaths=["//*[@id=\"Account_ID\"]", "//input[@placeholder='User ID']",
+            allPossibleXPaths=["//*[@id=\"Account_ID\"]", "//input[@name='Account_Name']",
                                "//td[contains(text(),'Jane Roe')]",
                                "//tr[td[normalize-space()=\"Rowan Pike\"]]"])))
-        self.assertIn("Jane Roe", got)
-        self.assertIn("Visit 2026-01-02", got)
-        self.assertIn("Rowan Pike", got)
-        self.assertNotIn("Account_ID", got)
-        self.assertNotIn("User ID", got)
+        self.assertEqual(got, {"Jane Roe", "Visit 2026-01-02", "Rowan Pike"})
 
     def test_kept_text_predicates_not_collected(self):
         got = leak_check.collect_from_journey(journey(
-            event(tagName="BUTTON", allPossibleXPaths=[
-                "//button[text()='Sign In']", "//a[contains(text(),'Forgot Password')]",
+            event(tagName="BUTTON", stepName="Sign In", allPossibleXPaths=[
+                "//button[text()='Sign In']", "//h2[contains(text(),'Forgot Password')]",
                 "//*[contains(text(),'Continue')]", "//label[@title='Help Text']"])))
         self.assertEqual(got, set())
 
@@ -75,27 +72,54 @@ class CollectJourneyTests(unittest.TestCase):
             "//span[@title='Jane Roe']", "//h2[@title='Results']", "//th[contains(@title,'MRN 4410')]"])))
         self.assertEqual(got, {"Jane Roe", "MRN 4410"})
 
+    def test_xpath_value_and_text_like_attributes(self):
+        got = leak_check.collect_from_journey(journey(event(allPossibleXPaths=[
+            "//input[@value='abcd-x']", "//input[@aria-label='Jane Roe']", "//button[@aria-label='Close Dialog']",
+            "//img[@alt='Rowan Pike']", "//input[@placeholder='Search here']", "//label[@placeholder='Your Name']",
+            "//option[@value='Kim Lee']"])))
+        self.assertEqual(got, {"abcd-x", "Jane Roe", "Rowan Pike", "Search here", "Kim Lee"})
+
     def test_dynamic_ids_collected(self):
         got = leak_check.collect_from_journey(journey(
             event(id="row_884213", name="Account_ID", className="cell deadbeef42"),
             event(id="Account_ID", name="fld_20260117", className="login-text"),
             event(allPossibleXPaths=["//div[@data-key='a1b2c3d4e5']", "//input[@name='Account_ID']",
                                      "//div[contains(@id,'grid_99812')]"])))
-        self.assertEqual(got, {"row_884213", "cell deadbeef42", "fld_20260117", "a1b2c3d4e5", "grid_99812"})
+        self.assertEqual(got, {"row_884213", "cell deadbeef42", "deadbeef42", "fld_20260117", "a1b2c3d4e5",
+                               "grid_99812"})
+
+    def test_dynamic_tokens_collected(self):
+        got = leak_check.collect_from_journey(journey(
+            event(className="cell deadbeef42 wide", id="main row_77312", name="grp f00dcafe99")))
+        self.assertEqual(got, {"deadbeef42", "row_77312", "f00dcafe99", "cell deadbeef42 wide",
+                               "main row_77312", "grp f00dcafe99"})
 
     def test_unsafe_stepname_collected(self):
         got = leak_check.collect_from_journey(journey(
             event(stepName="User ID"), event(stepName="Jane Roe 0412"), event(stepName=EMAIL),
-            event(stepName="A very long step name that goes beyond thirty one chars")))
-        self.assertEqual(got, {"Jane Roe 0412", EMAIL, "A very long step name that goes beyond thirty one chars"})
+            event(stepName="A very long step name that goes beyond thirty one chars"),
+            event(tagName="H2", stepName="Results"), event(tagName="SELECT", stepName="State"),
+            event(tagName="TD", stepName="Rowan Pike"), event(tagName="A", stepName="Open Chart"),
+            event(tagName="DIV", stepName="Abc"), {"stepName": "Kim Lee Ray"}))
+        self.assertEqual(got, {"Jane Roe 0412", EMAIL, "A very long step name that goes beyond thirty one chars",
+                               "Rowan Pike", "Open Chart", "Kim Lee Ray"})
 
     def test_linktext_visible_text(self):
         got = leak_check.collect_from_journey(journey(
             event(tagName="A", linkText="&lt;div class=&quot;b&quot;&gt;LOG IN&lt;/div&gt;\n"),
             event(tagName="A", linkText="&lt;span&gt;Ref 4471-22&lt;/span&gt;"),
             event(tagName="A", linkText="&lt;b&gt;%s&lt;/b&gt;" % EMAIL)))
-        # "LOG IN" passes classify_text as link text (kept by the sanitizer), so it is not recorded data
-        self.assertEqual(got, {"Ref 4471-22", EMAIL})
+        # link text is data: even a UI word like "LOG IN" is collected
+        self.assertEqual(got, {"LOG IN", "Ref 4471-22", EMAIL})
+
+    def test_link_text_is_data(self):
+        got = leak_check.collect_from_journey(journey(
+            event(tagName="A", linkText="&lt;span&gt;Jane Roe&lt;/span&gt;"),
+            event(tagName="A", xPath="//a[text()='Rowan Pike']"),
+            event(tagName="SPAN", allPossibleXPaths=["//a[contains(.,'Kim Lee')]"])))
+        self.assertEqual(got, {"Jane Roe", "Rowan Pike", "Kim Lee"})
+        self.assertEqual(leak_check.collect_from_html("<table><tr><td><a href='/p'>Jane Roe</a></td></tr></table>"),
+                         {"Jane Roe"})
 
     def test_iframe_xpath_literals_collected(self):
         got = leak_check.collect_from_journey(journey(
@@ -108,16 +132,27 @@ class CollectJourneyTests(unittest.TestCase):
     def test_url_query_values_collected(self):
         j = {"URL": "https://portal.example.test/view.asp?mrn=MRN%2044102&name=Jane+Roe&x=1&flag=true&e="
                     "#tab=Visit%20Notes", "actions": []}
-        self.assertEqual(leak_check.collect_from_journey(j), {"MRN 44102", "Jane Roe", "Visit Notes"})
+        # decoded and raw-as-written
+        self.assertEqual(leak_check.collect_from_journey(j), {"MRN 44102", "MRN%2044102", "Jane Roe", "Jane+Roe",
+                                                              "Visit Notes", "Visit%20Notes"})
         self.assertEqual(leak_check.collect_from_journey({"URL": "https://portal.example.test/a#top"}), set())
-        self.assertEqual(leak_check.collect_from_journey({"URL": "http://[bad/x?k=Rowan%20Pike"}), {"Rowan Pike"})
+        self.assertEqual(leak_check.collect_from_journey({"URL": "http://[bad/x?k=Rowan%20Pike"}),
+                         {"Rowan Pike", "Rowan%20Pike"})
+
+    def test_url_dynamic_path_segments(self):
+        got = leak_check.collect_from_journey({"URL": "https://portal.example.test/patients/884213/view"
+                                                      "#/referral/a1b2c3d4e5/notes", "actions": [
+            {"URL": "https://portal.example.test/r/%2F77123x#/case/55421?tab=Notes%20Here"}]})
+        self.assertEqual(got, {"884213", "a1b2c3d4e5", "%2F77123x", "/77123x", "55421", "Notes Here",
+                               "Notes%20Here"})
 
     def test_safelinks_inner_query_collected(self):
         inner = "https://mail.example.test/open?user=pat.doe%40mail.example.test&sdata=AbCdEf123#ref=Zz99Qq"
         outer = ("https://nam02.safelinks.protection.outlook.com/?url=" + urllib.parse.quote(inner, safe="")
                  + "&data=05%7C01%7Cqx&reserved=0")
         got = leak_check.collect_from_journey({"URL": outer, "actions": []})
-        for v in ("pat.doe@mail.example.test", "AbCdEf123", "Zz99Qq", "05|01|qx", inner):
+        for v in ("pat.doe@mail.example.test", "pat.doe%40mail.example.test", "AbCdEf123", "Zz99Qq",
+                  "05|01|qx", "05%7C01%7Cqx", inner):
             self.assertIn(v, got)
         self.assertNotIn("0", got)
 
@@ -125,7 +160,8 @@ class CollectJourneyTests(unittest.TestCase):
         self.assertEqual(leak_check.collect_from_journey({}), set())
         self.assertEqual(leak_check.collect_from_journey({"actions": None}), set())
         self.assertEqual(leak_check.collect_from_journey(
-            {"actions": ["x", None, 3, {"value": 12345}, {"value": None}, {"allPossibleXPaths": [None, 7]}]}),
+            {"actions": ["x", None, 3, {"value": 12345}, {"value": None}, {"allPossibleXPaths": [None, 7]},
+                         {"className": 5, "URL": 9, "stepName": None}]}),
             {"12345"})
 
 
@@ -149,8 +185,22 @@ class CollectHtmlTests(unittest.TestCase):
 
     def test_kept_label_text_not_collected(self):
         got = leak_check.collect_from_html("<form><label for='u'>User ID</label><input id='u'>"
-                                           "<button>Sign In</button><a href='/x'>Forgot Password</a></form>")
+                                           "<button>Sign In</button><h3>Forgot Password</h3></form>")
         self.assertEqual(got, set())
+
+    def test_whitespace_collapsed_text(self):
+        got = leak_check.collect_from_html("<td>Jane\n     Roe</td>")
+        self.assertEqual(got, {"Jane\n     Roe", "Jane Roe"})
+
+    def test_html_attributes_collected(self):
+        got = leak_check.collect_from_html(
+            "<img alt='Jane Roe' src='/img/a.png?u=Rowan%20Pike'><button title='Close'>x</button>"
+            "<input placeholder='Search text' aria-label='Kim Lee'><h2 title='Results'>y</h2>"
+            "<a href='https://portal.example.test/p/884213/view?mrn=MRN-5521&amp;t=1'>z</a>"
+            "<div id='row_99812' class='cell deadbeef42 big' data-key='k-12345' data-x='plain words'>w</div>"
+            "<span id='main' class='plain'>v</span>")
+        self.assertEqual(got, {"Jane Roe", "Rowan Pike", "Rowan%20Pike", "Search text", "Kim Lee", "884213",
+                               "MRN-5521", "row_99812", "deadbeef42", "k-12345"})
 
     def test_entities_unescaped(self):
         got = leak_check.collect_from_html("<div>Jane &amp; Roe</div>")
@@ -221,6 +271,13 @@ class ProjectTests(unittest.TestCase):
         vals = leak_check.collect_recorded_values(self.p("01-Resources/raw"))
         self.assertEqual(leak_check.scan(self.root, vals), [])
 
+    def test_skips_node_modules_venv_pycache(self):
+        for d in ("node_modules/pkg", ".venv/lib", "src/__pycache__", "a/target", ".git"):
+            self.write(d + "/f.js", USER)
+        self.write("src/ok.js", "nothing here")
+        self.assertEqual(self.run_cli(self.root)[0], 0)
+        self.assertTrue({"node_modules", ".venv", "__pycache__", "target", ".git", "raw"} <= set(leak_check.SKIP_DIRS))
+
     def test_ignores_short_and_boolean(self):
         self.write("01-Resources/raw/j2.json", json.dumps(journey(
             event(value="abc"), event(value="true"), event(value="none"))))
@@ -282,6 +339,16 @@ class ProjectTests(unittest.TestCase):
                   urllib.parse.quote(mail, safe="")):
             self.assertNotIn(v, out)
 
+    def test_quote_plus_and_xml_escape_forms(self):
+        self.write("01-Resources/raw/p2.html", "<td>Rowan Pike Jr</td><td>Jane's Chart</td><td>Tom & Kim's</td>")
+        self.write("a.txt", "q=Rowan+Pike+Jr")
+        self.write("b.xml", "<v>Jane&apos;s Chart</v>")
+        self.write("c.xml", "<v>Jane&#39;s Chart</v>")
+        self.write("d.xml", "<v>Tom &amp; Kim's</v>")
+        vals = leak_check.collect_recorded_values(self.p("01-Resources/raw"))
+        self.assertEqual(sorted(f.path for f in leak_check.scan(self.root, vals)),
+                         ["a.txt", "b.xml", "c.xml", "d.xml"])
+
     def test_lk0_path_relative(self):
         self.write("01-Resources/raw/sub/broken.json", "{")
         code, out = self.run_cli(self.root)
@@ -296,6 +363,59 @@ class ProjectTests(unittest.TestCase):
         self.assertIn("LK0 error deep/bad.json: raw input could not be parsed", out)
         self.assertNotIn(self.tmp, out)
 
+    def test_raw_html_unreadable_is_lk0(self):
+        real_open = open
+
+        def fake_open(path, *a, **kw):
+            if str(path).endswith(".html"):
+                raise PermissionError("denied")
+            return real_open(path, *a, **kw)
+
+        with mock.patch.object(leak_check, "open", fake_open, create=True):
+            code, out = self.run_cli(self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("LK0 error 01-Resources/raw/page.html: raw input could not be read", out)
+        self.assertNotIn(self.tmp, out)
+
+    def test_lk2_missing_default_raw_warns(self):
+        shutil.rmtree(self.p("01-Resources/raw"))
+        code, out = self.run_cli(self.root)
+        self.assertEqual(code, 2)
+        self.assertIn("LK2 warn 01-Resources/raw: raw input folder not found", out)
+
+    def test_lk2_explicit_raw_typo_or_file_errors(self):
+        code, out = self.run_cli(self.root, "--raw", self.p("01-Resources/rwa"))
+        self.assertEqual(code, 1)
+        self.assertIn("LK2 error 01-Resources/rwa: raw input folder not found", out)
+        code, out = self.run_cli(self.root, "--raw", self.p("01-Resources/raw/page.html"))
+        self.assertEqual(code, 1)
+        self.assertIn("LK2 error 01-Resources/raw/page.html: raw input folder not found", out)
+        self.assertNotIn(self.tmp, out)
+
+    def test_lk2_nothing_collected(self):
+        empty = self.p("01-Resources/raw")
+        shutil.rmtree(empty)
+        os.makedirs(empty)
+        self.write("01-Resources/raw/readme.txt", "no inputs")
+        code, out = self.run_cli(self.root)
+        self.assertEqual(code, 2)
+        self.assertIn("LK2 warn 01-Resources/raw: no recorded values collected", out)
+        self.write("01-Resources/raw/j.json", json.dumps(journey(event(value="ab"))))
+        self.assertEqual(self.run_cli(self.root)[0], 2)
+        self.write("01-Resources/raw2/j.json", json.dumps(journey(event(value="ab"))))
+        code, out = self.run_cli(self.root, "--raw", self.p("01-Resources/raw2"))
+        self.assertEqual(code, 1)
+        self.assertIn("LK2 error 01-Resources/raw2: no recorded values collected", out)
+
+    def test_lk2_raw_is_root_or_parent(self):
+        for raw in (self.root, self.tmp):
+            code, out = self.run_cli(self.root, "--raw", raw)
+            self.assertEqual(code, 1, raw)
+            self.assertIn("LK2 error", out)
+            self.assertIn("contains the project root", out)
+            self.assertNotIn(self.tmp, out)
+            self.assertNotIn(USER, out)
+
     def test_bracket_path(self):
         self.assertIn("[", self.root)
         self.write("deep/[sub]/file.txt", OTP)
@@ -306,9 +426,15 @@ class ProjectTests(unittest.TestCase):
     def test_undecodable_bytes_tolerated(self):
         path = self.p("bin.txt")
         with open(path, "wb") as f:
-            f.write(b"\xff\xfe\x00" + USER.encode("utf-8"))
+            f.write(b"\xff\x80\x00" + USER.encode("utf-8"))
         vals = leak_check.collect_recorded_values(self.p("01-Resources/raw"))
         self.assertEqual([f.path for f in leak_check.scan(self.root, vals)], ["bin.txt"])
+
+    def test_utf16_file_scanned(self):
+        with open(self.p("notes.txt"), "wb") as f:
+            f.write(("x " + OTP).encode("utf-16"))
+        vals = leak_check.collect_recorded_values(self.p("01-Resources/raw"))
+        self.assertEqual([f.path for f in leak_check.scan(self.root, vals)], ["notes.txt"])
 
 
 if __name__ == "__main__":
