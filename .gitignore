@@ -1,0 +1,8 @@
+01-Resources/
+**/raw/
+**/target/
+**/*.log
+**/screenshots/
+**/__pycache__/
+04-Testing/golden/run-*/
+.superpowers/
