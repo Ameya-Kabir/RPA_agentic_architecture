@@ -531,14 +531,23 @@ against the real system (owner's action, UAT first).
 ## 12. Security and data handling
 
 - **Journey sanitizing** (`journey_to_stepdoc.py`): every `value` becomes a `${name}` placeholder (name from
-  `stepName`, else `id`/`name`, snake_case); `Web Get Value` keeps only the output field name; the page URL keeps
-  scheme + host + path (query and fragment dropped); a Microsoft Safe Links URL (`*.safelinks.protection.outlook.com`)
-  is unwrapped to its `url` parameter and then reduced the same way; `linkText` HTML is reduced to its visible text
-  when ≤ 40 characters and contains no digit, else dropped.
+  `afcore.safe_step_name`, else `id`/`name`, snake_case); `Web Get Value` keeps only the output field name; the page
+  URL keeps scheme + host + path, with every path segment that `is_dynamic_id` replaced by `{id}` (query and fragment
+  dropped); a Microsoft Safe Links URL (`*.safelinks.protection.outlook.com`) is unwrapped to its `url` parameter and
+  then reduced the same way; `linkText` HTML is reduced to its visible text when `classify_text("a", …)` keeps it,
+  else dropped (with the rule below, link text is never kept, so it is always dropped).
 - **HTML sanitizing** (`sanitize_html.py`): keep tags and attributes used by locators (`id, name, class, type, role,
-  aria-*, data-*, title, placeholder, for, href` path only, `src` path only); clear `value` attributes; keep text in
-  `label, button, th, legend, option, title, h1–h6, a` when ≤ 40 chars without digits or `@`; replace every other
-  text node with `[text]`; drop `<script>` bodies and comments.
+  aria-*, data-*, title, placeholder, for, href` path only, `src` path only); clear `value` attributes; drop any
+  `id`/`class` token/`data-*` value that `is_dynamic_id`; keep text only where `classify_text` keeps it; replace every
+  other text node with `[text]`; drop `<script>` bodies and comments.
+- **Link text is data (ruling 2026-11-17).** `<a>` is **not** a keep tag: in the target portals patient rows are
+  links, so a short, digit-free link text ("Jane Roe") is indistinguishable from a UI label ("LOG IN"). Link-based
+  locators therefore become parameterized (`//a[text()='${link_text}']`); the owner marks a parameter `literal` when
+  it is a fixed UI word. Safety over convenience.
+- **Step names (ruling 2026-11-17).** `afcore.safe_step_name(step_name, tag_name) -> str | None` is the one rule:
+  the recorder's `stepName` is trusted only when the event's `tagName` is a form or label element (`INPUT, SELECT,
+  TEXTAREA, BUTTON, LABEL, TH, LEGEND, OPTION, H1–H6`) **and** it matches `^[A-Za-z][A-Za-z ]{0,30}$`; on any other
+  element (TD, A, DIV, SPAN …) the step name is usually the clicked content and is treated as recorded data.
 - **Recorded data inside selectors.** Journey XPaths often hold data in `text()` / `contains()` / `@title`
   predicates (names, ids, dates), and `stepName`s and element ids can carry digit runs. Rules:
   - A strategy whose literal is a *text* predicate is kept only when the literal passes `classify_text` (below) as
@@ -547,22 +556,30 @@ against the real system (owner's action, UAT first).
     the strategy is dropped.
   - An attribute literal with a dynamic value (`is_dynamic_id`: ≥ 4 digits in a row, or a hex/UUID run ≥ 8) is never
     kept.
-  - `stepName` is used for names and descriptions only when it matches `^[A-Za-z][A-Za-z ]{0,30}$` and is not a
-    collected text literal; otherwise the name falls back to `id` → `name` → `<tag>_<n>`.
+  - `stepName` is used for names and descriptions only when `safe_step_name` returns it; otherwise the name falls
+    back to `id` → `name` → `<tag>_<n>`.
+  - Text-like attribute predicates (`@title, @aria-label, @alt, @placeholder`) follow the text rule; `@value`
+    literals are always recorded data (like HTML `value` attributes).
 - Strategy values may contain `${param}`. Generators resolve them at run time (`Locators.find(d, id, Map params)`).
 - **One classifier for both directions.** `afcore.classify_text(tag, text) -> "keep" | "replace"` is the single
   rule used by `sanitize_html.py` (what to keep), by journey sanitizing (which text literals to keep), and by
   `leak_check.py` (what counts as recorded data). The rule: keep text in `label, button, th, legend, option, title,
-  h1–h6, a` (and text predicates on those tags) when it is ≤ 40 chars and has no digit or `@`; replace everything
-  else. So html mode can never fail its own leak check.
-- `leak_check.py <project_root>` collects the recorded data from `01-Resources/raw/`: journey `value`s; text
-  literals from every XPath in `allPossibleXPaths`/`xPath`/`iframeXPath` that `classify_text` would replace;
-  `linkText` visible text that `classify_text("a", …)` would replace (kept link text such as "LOG IN" is not
-  recorded data — one classifier, D14); dynamic attribute values; `stepName`s failing the name rule; URL query and
-  fragment parameter values (URL-decoded; a Safe Links `url` parameter is unwrapped and its own query values
-  collected too); HTML `value` attributes and text nodes that `classify_text` replaces. It keeps those with ≥ 4
-  chars and fails if any appears in any other workspace file, also in JSON-escaped, HTML-escaped or URL-encoded
-  form.
+  h1–h6` (and text predicates on those tags) when it is ≤ 40 chars and has no digit or `@`; replace everything
+  else (including all `<a>` text). So html mode can never fail its own leak check.
+- `leak_check.py <project_root>` collects the recorded data from `01-Resources/raw/` (or `--raw`): journey `value`s;
+  text and text-like attribute literals (`text()`, `contains`, `@title`, `@aria-label`, `@alt`, `@placeholder`) from
+  every XPath in `allPossibleXPaths`/`xPath`/`iframeXPath` that `classify_text` would replace; every `@value`
+  literal; `linkText` visible text that `classify_text("a", …)` replaces (all of it); dynamic attribute values and
+  dynamic whitespace-separated tokens of `id`/`name`/`className`; `stepName`s that `safe_step_name` rejects; URL
+  query and fragment parameter values (decoded **and** raw as written; a Safe Links `url` parameter is unwrapped and
+  its own query values collected too) and dynamic URL path / route-fragment segments; HTML `value` attributes, text
+  nodes `classify_text` replaces (also whitespace-collapsed), `title`/`aria-label`/`alt`/`placeholder` attribute text
+  the text rule replaces, `href`/`src` query values, and dynamic `id`/`class`-token/`data-*` values. It keeps those
+  with ≥ 4 chars and fails if any appears in any other workspace file, also in JSON-escaped (ASCII and non-ASCII),
+  HTML/XML-escaped or URL-encoded (`quote` and `quote_plus`) form.
+- **No silent pass.** A missing raw folder, a `--raw` that is not a folder or is the project root or one of its
+  parents, or a raw folder from which nothing was collected, is a finding (`LK2`: warn by default, error when
+  `--raw` was given). The scan skips `target`, `.git`, `raw`, `node_modules`, `.venv`, `__pycache__`.
 - `01-Resources/raw/` is git-ignored. Samples used to test the factory are **synthetic** (section 14); the real
   `01-Resources/EG_Journey/` files are never committed and never copied into the plugin.
 
