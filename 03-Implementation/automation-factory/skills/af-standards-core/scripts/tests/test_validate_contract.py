@@ -1,5 +1,10 @@
+import contextlib
+import io
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -234,6 +239,227 @@ class RequirementsTests(unittest.TestCase):
     def test_rq3_bad_priority(self):
         md = self.md.replace("| P2 |", "| P9 |")
         self.assertIn("RQ3", codes(vc.validate_requirements_md(md)))
+
+
+class MalformedShapeTests(unittest.TestCase):
+    """Wrong-typed nodes yield findings, never exceptions."""
+
+    def setUp(self):
+        self.sd = fx("stepdoc_ok.json")
+
+    def test_v0_non_dict_strategy(self):
+        self.sd["locators"]["LOC_user_id"]["strategies"][0] = "id"
+        self.assertIn("V0", codes(vc.validate_stepdoc(self.sd)))
+
+    def test_v0_non_dict_frame(self):
+        self.sd["locators"]["LOC_inbox_rows"]["frames"][0] = 7
+        self.assertIn("V0", codes(vc.validate_stepdoc(self.sd)))
+
+    def test_v0_non_dict_module(self):
+        self.sd["modules"].append("MOD_x")
+        self.assertIn("V0", codes(vc.validate_stepdoc(self.sd)))
+
+    def test_v0_non_dict_step(self):
+        self.sd["modules"][0]["steps"].append(None)
+        self.assertIn("V0", codes(vc.validate_stepdoc(self.sd)))
+
+    def test_v0_non_dict_branch(self):
+        self.sd["modules"][0]["steps"][3]["branches"].append("next")
+        self.assertIn("V0", codes(vc.validate_stepdoc(self.sd)))
+
+    def test_v6_unhashable_goto(self):
+        self.sd["modules"][0]["steps"][3]["branches"][0]["goto"] = ["MOD_inbox"]
+        self.assertIn("V6", codes(vc.validate_stepdoc(self.sd)))
+        self.sd["modules"][0]["steps"][3]["branches"][0]["goto"] = {"a": 1}
+        self.assertIn("V6", codes(vc.validate_stepdoc(self.sd)))
+
+    def test_v0_top_level_types(self):
+        for key in ("locators", "modules", "process", "flow"):
+            sd = fx("stepdoc_ok.json")
+            sd[key] = 5
+            self.assertIn("V0", codes(vc.validate_stepdoc(sd)), key)
+
+    def test_v0_non_str_ids_and_fields(self):
+        self.sd["modules"][0]["id"] = ["x"]
+        self.sd["modules"][0]["steps"][0]["id"] = 5
+        self.sd["modules"][0]["steps"][1]["action"] = ["click"]
+        vc.validate_stepdoc(self.sd)  # must not raise
+
+    def test_stepdoc_non_dict_root(self):
+        self.assertIn("V1", codes(vc.validate_stepdoc([])))
+
+    def test_tcv8_non_dict_case(self):
+        tc = fx("testcases_ok.json")
+        tc["cases"].append("TC-003")
+        self.assertIn("TCV8", codes(vc.validate_testcases(tc)))
+
+    def test_tcv8_cases_not_list(self):
+        tc = fx("testcases_ok.json")
+        tc["cases"] = {}
+        self.assertIn("TCV8", codes(vc.validate_testcases(tc)))
+
+    def test_tcv8_page_states_not_dict(self):
+        tc = fx("testcases_ok.json")
+        tc["cases"][0]["page_states"] = ["x"]
+        self.assertIn("TCV8", codes(vc.validate_testcases(tc)))
+
+    def test_st6_gates_list(self):
+        s = good_state()
+        s["gates"] = []
+        self.assertIn("ST6", codes(vc.validate_state(s)))
+
+    def test_st6_gate_not_dict(self):
+        s = good_state()
+        s["gates"]["design"] = "human"
+        self.assertIn("ST6", codes(vc.validate_state(s)))
+
+    def test_rs3_style_non_dict_cases(self):
+        r = good_results()
+        r["cases"] = []
+        self.assertIn("RS2", codes(vc.validate_results(r)))
+
+    def test_non_dict_roots(self):
+        self.assertIn("ST0", codes(vc.validate_state([])))
+        self.assertIn("RS0", codes(vc.validate_results([])))
+        self.assertIn("TCV0", codes(vc.validate_testcases([])))
+
+
+class RuleGapTests(unittest.TestCase):
+    def setUp(self):
+        self.sd = fx("stepdoc_ok.json")
+
+    def test_v6_goto_null_with_idless_step(self):
+        self.sd["modules"][0]["steps"][0].pop("id")
+        self.sd["modules"][0]["steps"][3]["branches"][0]["goto"] = None
+        self.assertIn("V6", codes(vc.validate_stepdoc(self.sd)))
+
+    def test_v6_missing_goto_with_idless_step(self):
+        self.sd["modules"][0]["steps"][0].pop("id")
+        del self.sd["modules"][0]["steps"][3]["branches"][0]["goto"]
+        self.assertIn("V6", codes(vc.validate_stepdoc(self.sd)))
+
+    def test_v9_bad_and_duplicate_module_id(self):
+        self.sd["modules"][1]["id"] = "Inbox"
+        self.assertIn("V9", codes(vc.validate_stepdoc(self.sd)))
+        sd = fx("stepdoc_ok.json")
+        sd["modules"][1]["id"] = "MOD_login"
+        self.assertIn("V9", codes(vc.validate_stepdoc(sd)))
+
+    def test_v9_call_and_loop_unknown_module(self):
+        self.sd["modules"][1]["steps"][1]["body"] = "MOD_ghost"
+        self.assertIn("V9", codes(vc.validate_stepdoc(self.sd)))
+        sd = fx("stepdoc_ok.json")
+        sd["modules"][0]["steps"][2].update({"action": "call", "module": "MOD_ghost"})
+        self.assertIn("V9", codes(vc.validate_stepdoc(sd)))
+
+    def test_v14_bad_by_and_no_strategies(self):
+        self.sd["locators"]["LOC_user_id"]["strategies"][0]["by"] = "index"
+        self.assertIn("V14", codes(vc.validate_stepdoc(self.sd)))
+        sd = fx("stepdoc_ok.json")
+        sd["locators"]["LOC_otp_code"]["strategies"] = []
+        self.assertIn("V14", codes(vc.validate_stepdoc(sd)))
+
+    def test_tcv0_bad_schema(self):
+        tc = fx("testcases_ok.json")
+        tc["schema"] = "x"
+        self.assertIn("TCV0", codes(vc.validate_testcases(tc)))
+
+    def test_tcv7_priority_origin_reqid(self):
+        for key, val in (("priority", "P7"), ("origin", "somewhere"), ("reqs", ["REQ-1"])):
+            tc = fx("testcases_ok.json")
+            tc["cases"][0][key] = val
+            self.assertIn("TCV7", codes(vc.validate_testcases(tc)), key)
+
+    def test_st0_bad_schema(self):
+        s = good_state()
+        s["schema"] = "af-state/9"
+        self.assertIn("ST0", codes(vc.validate_state(s)))
+
+    def test_st5_bad_iteration(self):
+        for key, val in (("iteration", "0"), ("max_iterations", -1), ("iteration", True)):
+            s = good_state()
+            s[key] = val
+            self.assertIn("ST5", codes(vc.validate_state(s)), key)
+
+    def test_rs0_bad_schema(self):
+        r = good_results()
+        r["schema"] = "nope"
+        self.assertIn("RS0", codes(vc.validate_results(r)))
+
+    def test_rq4_malformed_id(self):
+        with open(os.path.join(FIX, "requirements_ok.md"), encoding="utf-8") as f:
+            md = f.read().replace("| REQ-003 |", "| REQ-3 |")
+        self.assertIn("RQ4", codes(vc.validate_requirements_md(md)))
+
+
+class CliTests(unittest.TestCase):
+    def run_cli(self, *argv):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = vc.main(list(argv))
+        return rc, buf.getvalue()
+
+    def tmp_json(self, obj, name="x.json"):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        p = os.path.join(d, name)
+        afcore.dump_json(p, obj)
+        return p
+
+    def test_each_schema_clean(self):
+        for name in ("stepdoc_ok.json", "testcases_ok.json", "requirements_ok.md"):
+            rc, out = self.run_cli(os.path.join(FIX, name))
+            self.assertEqual((rc, out), (0, ""), name)
+        self.assertEqual(self.run_cli(self.tmp_json(good_state()))[0], 0)
+        self.assertEqual(self.run_cli(self.tmp_json(good_results()))[0], 0)
+
+    def test_exit_1_on_error_with_file_in_path(self):
+        r = good_results()
+        r["verdict"] = "MAYBE"
+        p = self.tmp_json(r, "results.json")
+        rc, out = self.run_cli(p)
+        self.assertEqual(rc, 1)
+        self.assertIn("RS1 error results.json:verdict:", out)
+
+    def test_exit_2_warnings_only(self):
+        sd = fx("stepdoc_ok.json")
+        sd["locators"]["LOC_submit"]["strategies"].reverse()
+        rc, out = self.run_cli(self.tmp_json(sd))
+        self.assertEqual(rc, 2)
+        self.assertIn("V12 warn", out)
+
+    def test_stepdoc_option(self):
+        tc = fx("testcases_ok.json")
+        tc["cases"][0]["page_states"]["LOC_missing"] = "present"
+        p = self.tmp_json(tc)
+        self.assertEqual(self.run_cli(p)[0], 0)
+        rc, out = self.run_cli(p, "--stepdoc", os.path.join(FIX, "stepdoc_ok.json"))
+        self.assertEqual(rc, 1)
+        self.assertIn("TCV6", out)
+
+    def test_sch1_unknown_schema(self):
+        rc, out = self.run_cli(self.tmp_json({"schema": "other/1"}))
+        self.assertEqual(rc, 1)
+        self.assertIn("SCH1", out)
+
+    def test_sch2_unparseable_and_missing(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        bad = os.path.join(d, "bad.json")
+        with open(bad, "w", encoding="utf-8") as f:
+            f.write("{not json")
+        rc, out = self.run_cli(bad)
+        self.assertEqual(rc, 1)
+        self.assertIn("SCH2 error bad.json", out)
+        rc, out = self.run_cli(os.path.join(d, "missing.json"))
+        self.assertEqual(rc, 1)
+        self.assertIn("SCH2", out)
+
+    def test_subprocess_isolated_mode(self):
+        script = os.path.join(HERE, "..", "validate_contract.py")
+        r = subprocess.run([sys.executable, "-I", "-B", script, os.path.join(FIX, "stepdoc_ok.json")],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
 
 
 if __name__ == "__main__":

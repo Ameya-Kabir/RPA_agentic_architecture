@@ -52,25 +52,54 @@ def validate_stepdoc(doc):
     out = []
     if not isinstance(doc, dict) or doc.get("schema") != "af-stepdoc/1":
         return [_f("V1", "schema", "schema must be 'af-stepdoc/1'")]
-    locators = doc.get("locators") or {}
-    modules = doc.get("modules") or []
-    process = doc.get("process") or {}
-    params = {p.get("name") for p in (process.get("parameters") or []) if isinstance(p, dict)}
+    locators = doc.get("locators") if doc.get("locators") is not None else {}
+    modules = doc.get("modules") if doc.get("modules") is not None else []
+    process = doc.get("process") if doc.get("process") is not None else {}
+    if not isinstance(locators, dict):
+        out.append(_f("V0", "locators", "locators must be an object"))
+        locators = {}
+    if not isinstance(modules, list):
+        out.append(_f("V0", "modules", "modules must be a list"))
+        modules = []
+    if not isinstance(process, dict):
+        out.append(_f("V0", "process", "process must be an object"))
+        process = {}
+    plist = process.get("parameters") or []
+    if not isinstance(plist, list):
+        out.append(_f("V0", "process.parameters", "parameters must be a list"))
+        plist = []
+    params = {p.get("name") for p in plist if isinstance(p, dict) and isinstance(p.get("name"), str)}
+    modules_ok = []
+    for mi, m in enumerate(modules):
+        if not isinstance(m, dict):
+            out.append(_f("V0", "modules[%d]" % mi, "module must be an object"))
+        else:
+            modules_ok.append((mi, m))
 
     # locators: ids, strategies
     for lid, loc in locators.items():
         base = "locators.%s" % lid
-        if not ID_RE["LOC"].fullmatch(lid):
+        if not isinstance(lid, str) or not ID_RE["LOC"].fullmatch(lid):
             out.append(_f("V3", base, "locator id must match LOC_<snake>"))
         if not isinstance(loc, dict):
             continue
         strategies = loc.get("strategies") or []
+        frames = loc.get("frames") or []
+        if not isinstance(strategies, list):
+            out.append(_f("V0", base + ".strategies", "strategies must be a list"))
+            strategies = []
+        if not isinstance(frames, list):
+            out.append(_f("V0", base + ".frames", "frames must be a list"))
+            frames = []
         if not strategies:
             out.append(_f("V14", base, "locator has no strategies"))
         if len(strategies) > 4:
             out.append(_f("V11", base, "%d strategies, at most 4 allowed" % len(strategies)))
         for i, s in enumerate(strategies):
-            if s.get("by") not in afcore.STRATEGY_BY:
+            if not isinstance(s, dict):
+                out.append(_f("V0", "%s.strategies[%d]" % (base, i), "strategy must be an object"))
+                continue
+            if not isinstance(s.get("by"), str) or s.get("by") not in afcore.STRATEGY_BY:
                 out.append(_f("V14", "%s.strategies[%d]" % (base, i),
                               "strategy 'by' must be one of %s" % ", ".join(sorted(afcore.STRATEGY_BY))))
             val = s.get("value")
@@ -78,47 +107,70 @@ def validate_stepdoc(doc):
                     and not val.startswith("//") and i != len(strategies) - 1:
                 out.append(_f("V12", "%s.strategies[%d]" % (base, i),
                               "absolute XPath is allowed only as the last strategy", "warn"))
-        for i, s in enumerate(loc.get("frames") or []):
-            if s.get("by") not in afcore.STRATEGY_BY and s.get("by") != "index":
+        for i, s in enumerate(frames):
+            if not isinstance(s, dict):
+                out.append(_f("V0", "%s.frames[%d]" % (base, i), "frame must be an object"))
+                continue
+            if not isinstance(s.get("by"), str) or (
+                    s.get("by") not in afcore.STRATEGY_BY and s.get("by") != "index"):
                 out.append(_f("V14", "%s.frames[%d]" % (base, i), "frame strategy 'by' not allowed"))
 
     # modules / steps
     module_ids = []
     seen_steps = set()
-    flow_order = [m for m in (doc.get("flow") or [])]
+    flow_order = doc.get("flow") if doc.get("flow") is not None else []
+    if not isinstance(flow_order, list):
+        out.append(_f("V0", "flow", "flow must be a list"))
+        flow_order = []
     by_id = {}
-    for mi, m in enumerate(modules):
+    for mi, m in modules_ok:
         mid = m.get("id", "")
-        if not ID_RE["MOD"].fullmatch(mid or ""):
+        if not isinstance(mid, str):
+            mid = ""
+        if not ID_RE["MOD"].fullmatch(mid):
             out.append(_f("V9", "modules[%d]" % mi, "module id must match MOD_<snake>"))
         if mid in by_id:
             out.append(_f("V9", "modules[%d]" % mi, "duplicate module id %s" % mid))
         by_id[mid] = m
         module_ids.append(mid)
     all_step_ids = set()
-    for m in modules:
-        for s in m.get("steps") or []:
-            all_step_ids.add(s.get("id"))
+    steps_of = {}
+    for mi, m in modules_ok:
+        st = m.get("steps") or []
+        if not isinstance(st, list):
+            out.append(_f("V0", "modules[%d].steps" % mi, "steps must be a list"))
+            st = []
+        steps_of[mi] = st
+        for s in st:
+            if isinstance(s, dict) and isinstance(s.get("id"), str):
+                all_step_ids.add(s["id"])
 
-    for mi, m in enumerate(modules):
+    for mi, m in modules_ok:
         mid = m.get("id", "")
-        for si, s in enumerate(m.get("steps") or []):
+        if not isinstance(mid, str):
+            mid = ""
+        for si, s in enumerate(steps_of[mi]):
+            if not isinstance(s, dict):
+                out.append(_f("V0", "modules[%d].steps[%d]" % (mi, si), "step must be an object"))
+                continue
             sid = s.get("id", "")
+            if not isinstance(sid, str):
+                sid = ""
             path = sid or "modules[%d].steps[%d]" % (mi, si)
-            if not ID_RE["STEP"].fullmatch(sid or "") or not sid.startswith(mid + ".S"):
+            if not ID_RE["STEP"].fullmatch(sid) or not sid.startswith(mid + ".S"):
                 out.append(_f("V5", path, "step id must be %s.S<nnn>" % mid))
             if sid in seen_steps:
                 out.append(_f("V4", path, "duplicate step id"))
             seen_steps.add(sid)
             action = s.get("action")
-            if action not in afcore.ACTIONS:
+            if not isinstance(action, str) or action not in afcore.ACTIONS:
                 out.append(_f("V2", path, "unknown action %r" % (action,)))
                 continue
             for field in REQUIRED.get(action, ()):
                 if _missing(s, field):
                     out.append(_f("V10", path, "action %s requires '%s'" % (action, field)))
             loc = s.get("locator")
-            if loc and loc not in locators:
+            if isinstance(loc, str) and loc and loc not in locators:
                 out.append(_f("V3", path, "undefined locator %s" % loc))
             for field in ("condition", "over"):
                 v = s.get(field)
@@ -126,21 +178,29 @@ def validate_stepdoc(doc):
                     for ref in LOC_IN_TEXT_RE.findall(v):
                         if ref not in locators:
                             out.append(_f("V3", path, "%s names undefined locator %s" % (field, ref)))
-            if action == "call" and s.get("module") and s["module"] not in by_id:
+            if action == "call" and isinstance(s.get("module"), str) and s["module"] not in by_id:
                 out.append(_f("V9", path, "call names unknown module %s" % s["module"]))
-            if action == "loop" and s.get("body") and s["body"] not in by_id:
+            if action == "loop" and isinstance(s.get("body"), str) and s["body"] not in by_id:
                 out.append(_f("V9", path, "loop body names unknown module %s" % s["body"]))
             if action == "decision":
-                for b in s.get("branches") or []:
+                branches = s.get("branches") or []
+                if not isinstance(branches, list):
+                    out.append(_f("V0", path, "branches must be a list"))
+                    branches = []
+                for b in branches:
+                    if not isinstance(b, dict):
+                        out.append(_f("V0", path, "branch must be an object"))
+                        continue
                     g = b.get("goto")
-                    if g not in GOTO_KEYWORDS and g not in all_step_ids and g not in by_id:
+                    if not isinstance(g, str) or (
+                            g not in GOTO_KEYWORDS and g not in all_step_ids and g not in by_id):
                         out.append(_f("V6", path, "unknown goto target %r" % (g,)))
             v = s.get("value")
             if isinstance(v, str) and s.get("literal") is not True and not PARAM_RE.search(v):
                 out.append(_f("V7", path, "value is a literal; use ${parameter} or mark \"literal\": true"))
 
     for fm in flow_order:
-        if fm not in by_id:
+        if not isinstance(fm, str) or fm not in by_id:
             out.append(_f("V8", "flow", "flow names unknown module %s" % fm))
 
     out.extend(_check_v13(doc, params, by_id, flow_order))
@@ -149,16 +209,20 @@ def validate_stepdoc(doc):
 
 def _check_v13(doc, params, by_id, flow_order):
     """${name} in a strategy value: a process parameter or the output of an earlier get_value."""
-    locators = doc.get("locators") or {}
-    order = [m for m in flow_order if m in by_id]
+    locators = doc.get("locators")
+    if not isinstance(locators, dict):
+        return []
+    order = [m for m in flow_order if isinstance(m, str) and m in by_id]
     order += [m for m in by_id if m not in order]
-    seq = []  # (module, step) in flow order
+    seq = []  # steps in flow order
     for mid in order:
-        for s in by_id[mid].get("steps") or []:
-            seq.append(s)
+        st = by_id[mid].get("steps")
+        for s in (st if isinstance(st, list) else []):
+            if isinstance(s, dict):
+                seq.append(s)
     first_use = {}
     for i, s in enumerate(seq):
-        if s.get("locator") and s["locator"] not in first_use:
+        if isinstance(s.get("locator"), str) and s["locator"] not in first_use:
             first_use[s["locator"]] = i
     out = []
     for lid, loc in locators.items():
@@ -168,8 +232,9 @@ def _check_v13(doc, params, by_id, flow_order):
         earlier = {s.get("output") for s in seq[:limit]
                    if s.get("action") == "get_value" and s.get("output")}
         for group in ("frames", "strategies"):
-            for i, s in enumerate(loc.get(group) or []):
-                val = s.get("value")
+            items = loc.get(group)
+            for i, s in enumerate(items if isinstance(items, list) else []):
+                val = s.get("value") if isinstance(s, dict) else None
                 if not isinstance(val, str):
                     continue
                 for name in PARAM_RE.findall(val):
@@ -200,29 +265,43 @@ def validate_testcases(doc, stepdoc=None):
     if not isinstance(doc, dict) or doc.get("schema") != "af-testcases/1":
         return [_f("TCV0", "schema", "schema must be 'af-testcases/1'")]
     seen = set()
-    locators = (stepdoc or {}).get("locators") or {}
-    for i, c in enumerate(doc.get("cases") or []):
+    locators = stepdoc.get("locators") if isinstance(stepdoc, dict) else None
+    if not isinstance(locators, dict):
+        locators = {}
+    cases = doc.get("cases") if doc.get("cases") is not None else []
+    if not isinstance(cases, list):
+        return [_f("TCV8", "cases", "cases must be a list")]
+    for i, c in enumerate(cases):
+        if not isinstance(c, dict):
+            out.append(_f("TCV8", "cases[%d]" % i, "case must be an object"))
+            continue
         cid = c.get("id", "")
         path = cid if isinstance(cid, str) and cid else "cases[%d]" % i
-        if not ID_RE["TC"].fullmatch(cid or ""):
+        if not isinstance(cid, str) or not ID_RE["TC"].fullmatch(cid):
             out.append(_f("TCV1", path, "test case id must match TC-nnn"))
-        if cid in seen:
+        if isinstance(cid, str) and cid in seen:
             out.append(_f("TCV4", path, "duplicate test case id"))
         seen.add(cid)
-        if c.get("kind") not in KINDS:
+        if not isinstance(c.get("kind"), str) or c.get("kind") not in KINDS:
             out.append(_f("TCV2", path, "kind must be one of %s" % ", ".join(KINDS)))
         reqs = c.get("reqs")
-        if not reqs:
+        if reqs and not isinstance(reqs, list):
+            out.append(_f("TCV8", path, "reqs must be a list"))
+        elif not reqs:
             out.append(_f("TCV5", path, "test case traces to no requirement"))
         else:
             for r in reqs:
                 if not ID_RE["REQ"].fullmatch(str(r)):
                     out.append(_f("TCV7", path, "bad requirement id %r" % (r,)))
-        if c.get("priority") not in PRIORITIES:
+        if not isinstance(c.get("priority"), str) or c.get("priority") not in PRIORITIES:
             out.append(_f("TCV7", path, "priority must be P1, P2 or P3"))
         if not ORIGIN_RE.fullmatch(str(c.get("origin", ""))):
             out.append(_f("TCV7", path, "origin must be 'requirements' or 'test-iteration-<n>'"))
-        for loc, state in (c.get("page_states") or {}).items():
+        ps = c.get("page_states") or {}
+        if not isinstance(ps, dict):
+            out.append(_f("TCV8", path, "page_states must be an object"))
+            ps = {}
+        for loc, state in ps.items():
             if not _page_state_ok(state):
                 out.append(_f("TCV3", path, "bad page_state for %s" % loc))
             if stepdoc is not None and loc not in locators:
@@ -236,18 +315,22 @@ def validate_state(doc):
     out = []
     if not isinstance(doc, dict) or doc.get("schema") != "af-state/1":
         return [_f("ST0", "schema", "schema must be 'af-state/1'")]
-    if doc.get("phase") not in afcore.PHASES:
+    if not isinstance(doc.get("phase"), str) or doc.get("phase") not in afcore.PHASES:
         out.append(_f("ST1", "phase", "phase must be one of %s" % ", ".join(afcore.PHASES)))
-    if doc.get("target") is not None and doc.get("target") not in afcore.TARGETS:
+    if doc.get("target") is not None and (not isinstance(doc.get("target"), str)
+                                          or doc.get("target") not in afcore.TARGETS):
         out.append(_f("ST4", "target", "target must be null or one of %s" % ", ".join(afcore.TARGETS)))
     for k in ("iteration", "max_iterations"):
         v = doc.get(k)
         if isinstance(v, bool) or not isinstance(v, int) or v < 0:
             out.append(_f("ST5", k, "%s must be a non-negative integer" % k))
-    gates = doc.get("gates") or {}
+    gates = doc.get("gates") if doc.get("gates") is not None else {}
+    if not isinstance(gates, dict):
+        out.append(_f("ST6", "gates", "gates must be an object"))
+        gates = {}
     for name, g in gates.items():
         if not isinstance(g, dict):
-            out.append(_f("ST0", "gates.%s" % name, "gate must be an object"))
+            out.append(_f("ST6", "gates.%s" % name, "gate must be an object"))
             continue
         if g.get("mode") != "human":
             out.append(_f("ST2", "gates.%s.mode" % name, "mode must be 'human' in this release"))
@@ -267,14 +350,14 @@ def validate_results(doc):
     out = []
     if not isinstance(doc, dict) or doc.get("schema") != "af-results/1":
         return [_f("RS0", "schema", "schema must be 'af-results/1'")]
-    if doc.get("verdict") not in VERDICTS:
+    if not isinstance(doc.get("verdict"), str) or doc.get("verdict") not in VERDICTS:
         out.append(_f("RS1", "verdict", "verdict must be one of %s" % ", ".join(VERDICTS)))
     cases = doc.get("cases")
     if not isinstance(cases, dict):
         out.append(_f("RS2", "cases", "cases must be an object of TC id -> pass|fail|skip"))
     else:
         for tc, st in cases.items():
-            if st not in CASE_STATUSES:
+            if not isinstance(st, str) or st not in CASE_STATUSES:
                 out.append(_f("RS2", "cases.%s" % tc, "status must be one of %s" % ", ".join(CASE_STATUSES)))
     return out
 
@@ -314,6 +397,15 @@ def main(argv=None):
     ap.add_argument("--stepdoc")
     args = ap.parse_args(argv)
     name = os.path.basename(args.file)
+    try:
+        findings = _dispatch(args)
+    except (OSError, ValueError) as e:
+        return afcore.report([_f("SCH2", name, "cannot parse %s (%s)" % (name, type(e).__name__))])
+    findings = [Finding(f.code, f.severity, "%s:%s" % (name, f.path), f.message) for f in findings]
+    return afcore.report(findings)
+
+
+def _dispatch(args):
     if args.file.lower().endswith(".md"):
         with open(args.file, "r", encoding="utf-8-sig") as f:
             findings = validate_requirements_md(f.read())
@@ -331,8 +423,7 @@ def main(argv=None):
             findings = validate_results(doc)
         else:
             findings = [_f("SCH1", "schema", "unknown schema %r" % (schema,))]
-    findings = [Finding(f.code, f.severity, "%s:%s" % (name, f.path), f.message) for f in findings]
-    return afcore.report(findings)
+    return findings
 
 
 if __name__ == "__main__":

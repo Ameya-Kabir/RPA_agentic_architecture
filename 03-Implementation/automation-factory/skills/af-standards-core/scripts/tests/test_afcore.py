@@ -1,3 +1,5 @@
+import contextlib
+import io
 import os
 import sys
 import tempfile
@@ -81,9 +83,12 @@ class AfcoreTests(unittest.TestCase):
 
     def test_report_exit_codes(self):
         F = afcore.Finding
-        self.assertEqual(afcore.report([]), 0)
-        self.assertEqual(afcore.report([F("V12", "warn", "p", "m")]), 2)
-        self.assertEqual(afcore.report([F("V12", "warn", "p", "m"), F("V2", "error", "p", "m")]), 1)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(afcore.report([]), 0)
+            self.assertEqual(afcore.report([F("V12", "warn", "p", "m")]), 2)
+            self.assertEqual(afcore.report([F("V12", "warn", "p", "m"), F("V2", "error", "p", "m")]), 1)
+        self.assertIn("V12 warn p: m", buf.getvalue())
 
     def test_param_re(self):
         self.assertEqual(afcore.PARAM_RE.findall("a ${x_1.user} ${y}"), ["x_1", "y"])
