@@ -34,6 +34,12 @@ class TraceTests(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as f:
             f.write(text)
 
+    def results(self, n, cases):
+        verdict = "FAIL" if "fail" in cases.values() else "PASS"
+        self.write("04-Testing/iteration-%d/results.json" % n, json.dumps(
+            {"schema": "af-results/1", "iteration": n, "environment": {"maven": True, "browser": True},
+             "cases": cases, "verdict": verdict}))
+
     def codes(self):
         return [f.code for f in trace_check.trace(self.root)]
 
@@ -87,16 +93,14 @@ class TraceTests(unittest.TestCase):
         self.assertNotIn("TR4", self.codes())
 
     def test_latest_iteration_wins(self):
-        self.write("04-Testing/iteration-1/results.json",
-                   json.dumps({"cases": {"TC-001": "fail", "TC-002": "pass"}}))
+        self.results(1, {"TC-001": "fail", "TC-002": "pass"})
         self.assertIn("TR5", self.codes())
-        self.write("04-Testing/iteration-2/results.json",
-                   json.dumps({"cases": {"TC-001": "pass", "TC-002": "pass"}}))
+        self.results(2, {"TC-001": "pass", "TC-002": "pass"})
         self.assertNotIn("TR5", self.codes())
 
     def test_iteration_numeric_order(self):
-        self.write("04-Testing/iteration-9/results.json", json.dumps({"cases": {"TC-001": "pass"}}))
-        self.write("04-Testing/iteration-10/results.json", json.dumps({"cases": {"TC-001": "fail"}}))
+        self.results(9, {"TC-001": "pass"})
+        self.results(10, {"TC-001": "fail"})
         fs = [f for f in trace_check.trace(self.root) if f.code == "TR5"]
         self.assertEqual(len(fs), 1)
         self.assertIn("TC-001", fs[0].message)
@@ -111,6 +115,47 @@ class TraceTests(unittest.TestCase):
         fs = trace_check.trace(self.root)
         self.assertEqual([f.code for f in fs], ["TR0"])
         self.assertIn("test-cases.json", fs[0].message)
+
+    def tr0(self):
+        return [f for f in trace_check.trace(self.root) if f.code == "TR0"]
+
+    def test_list_top_level_is_tr0(self):
+        self.write("test-cases.json", "[]")
+        self.write("step-document.json", "[]")
+        fs = self.tr0()
+        self.assertEqual(len(fs), 2)
+        self.assertEqual(set(f.code for f in trace_check.trace(self.root)), {"TR0"})
+
+    def test_non_dict_step_is_tr0(self):
+        sd = json.loads(self.read("step-document.json"))
+        sd["modules"][0]["steps"] = ["oops"]
+        self.write("step-document.json", json.dumps(sd))
+        fs = self.tr0()
+        self.assertEqual(len(fs), 1)
+        self.assertIn("step-document.json", fs[0].message)
+
+    def test_string_reqs_is_tr0(self):
+        sd = json.loads(self.read("step-document.json"))
+        sd["modules"][0]["steps"][0]["reqs"] = "REQ-001"
+        self.write("step-document.json", json.dumps(sd))
+        self.assertEqual(len(self.tr0()), 1)
+
+    def test_non_dict_results_cases_is_tr0(self):
+        self.write("04-Testing/iteration-1/results.json", json.dumps(
+            {"schema": "af-results/1", "iteration": 1, "cases": [], "verdict": "PASS"}))
+        self.assertEqual(len(self.tr0()), 1)
+
+    def test_list_results_is_tr0(self):
+        self.write("04-Testing/iteration-1/results.json", "[]")
+        self.assertEqual(len(self.tr0()), 1)
+
+    def test_unparseable_tc_map_is_tr0(self):
+        self.write("04-Testing/iteration-1/tc-map.json", "{not json")
+        self.assertEqual(len(self.tr0()), 1)
+
+    def test_list_tc_map_is_tr0(self):
+        self.write("04-Testing/iteration-1/tc-map.json", "[]")
+        self.assertEqual(len(self.tr0()), 1)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,8 @@ Usage: python -I -B trace_check.py <project_root>
 Codes (all errors): TR0 missing input, TR1 REQ without TC, TR2 REQ without step,
 TR3 approved TC without test, TR4 test method for an unknown TC, TR5 TC failing in the latest iteration.
 Exit 0 clean, 1 any error.
+A tc-map.json in ANY iteration folder counts as coverage for the TCs it lists (AE mapping is cumulative).
+Input documents are validated with validate_contract first; an invalid one gives a single TR0 and is not traced.
 """
 import os
 import re
@@ -11,6 +13,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import afcore  # noqa: E402
+import validate_contract  # noqa: E402
 from afcore import Finding  # noqa: E402
 
 METHOD_RE = re.compile(r"void tc(\d{3})_")
@@ -26,6 +29,14 @@ def _read_json(path):
         return afcore.load_json(path), None
     except (OSError, ValueError) as e:
         return None, str(e)
+
+
+def _invalid(path, name, validator, doc):
+    """TR0 finding when doc fails its contract validator, else None."""
+    errs = [f for f in validator(doc) if f.severity == "error"]
+    if errs:
+        return _err("TR0", path, "invalid contract (%d errors) - run validate_contract.py %s" % (len(errs), name))
+    return None
 
 
 def _iterations(root):
@@ -78,6 +89,12 @@ def trace(project_root):
     for name, err in (("test-cases.json", e1), ("step-document.json", e2)):
         if err:
             findings.append(_err("TR0", paths[name], "cannot read %s: %s" % (name, err)))
+    if not findings:
+        for name, doc, val in (("test-cases.json", tcdoc, validate_contract.validate_testcases),
+                               ("step-document.json", sdoc, validate_contract.validate_stepdoc)):
+            bad = _invalid(paths[name], name, val, doc)
+            if bad:
+                findings.append(bad)
     if findings:
         return findings
 
@@ -87,7 +104,11 @@ def trace(project_root):
     covered_by_step = set()
     for mod in sdoc.get("modules") or []:
         for st in mod.get("steps") or []:
-            covered_by_step.update(st.get("reqs") or [])
+            sreqs = st.get("reqs") or []
+            if not isinstance(sreqs, list):  # validate_stepdoc does not type-check step reqs
+                return [_err("TR0", paths["step-document.json"],
+                             "invalid contract (1 errors) - step %s: reqs must be a list" % st.get("id"))]
+            covered_by_step.update(sreqs)
 
     for rid in req_ids:
         if rid not in covered_by_tc:
@@ -101,8 +122,11 @@ def trace(project_root):
     for _, d in iters:
         mp = os.path.join(d, "tc-map.json")
         if os.path.isfile(mp):
-            data, _err_ = _read_json(mp)
-            if isinstance(data, dict):
+            data, merr = _read_json(mp)
+            if merr or not isinstance(data, dict):
+                findings.append(_err("TR0", mp, "tc-map.json must be a JSON object of TC id -> value"
+                                     + (": %s" % merr if merr else "")))
+            else:
                 mapped.update(k for k, v in data.items() if v)
 
     for c in cases:
@@ -122,7 +146,9 @@ def trace(project_root):
             data, err = _read_json(rp)
             if err:
                 findings.append(_err("TR0", rp, "cannot read results.json: %s" % err))
-            elif isinstance(data, dict):
+            elif _invalid(rp, "results.json", validate_contract.validate_results, data):
+                findings.append(_invalid(rp, "results.json", validate_contract.validate_results, data))
+            else:
                 for cid, st in sorted((data.get("cases") or {}).items()):
                     if st == "fail":
                         findings.append(_err("TR5", rp, "%s failed in iteration-%d" % (cid, n)))
