@@ -1,0 +1,9 @@
+{
+  "schema": "af-testcases/1",
+  "cases": [
+    {"id": "TC-001", "title": "Sign in", "reqs": ["REQ-001"], "kind": "happy", "priority": "P1",
+     "origin": "requirements", "inputs": {}, "page_states": {}, "expected": "In-basket", "status": "approved"},
+    {"id": "TC-002", "title": "Read rows", "reqs": ["REQ-002"], "kind": "happy", "priority": "P1",
+     "origin": "requirements", "inputs": {}, "page_states": {}, "expected": "Rows read", "status": "approved"}
+  ]
+}

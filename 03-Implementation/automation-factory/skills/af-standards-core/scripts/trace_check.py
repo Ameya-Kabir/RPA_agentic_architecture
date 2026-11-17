@@ -1,0 +1,140 @@
+"""Traceability checker (stdlib only).
+
+Usage: python -I -B trace_check.py <project_root>
+Codes (all errors): TR0 missing input, TR1 REQ without TC, TR2 REQ without step,
+TR3 approved TC without test, TR4 test method for an unknown TC, TR5 TC failing in the latest iteration.
+Exit 0 clean, 1 any error.
+"""
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import afcore  # noqa: E402
+from afcore import Finding  # noqa: E402
+
+METHOD_RE = re.compile(r"void tc(\d{3})_")
+ITER_RE = re.compile(r"iteration-(\d+)$")
+
+
+def _err(code, path, msg):
+    return Finding(code, "error", path, msg)
+
+
+def _read_json(path):
+    try:
+        return afcore.load_json(path), None
+    except (OSError, ValueError) as e:
+        return None, str(e)
+
+
+def _iterations(root):
+    """[(n, dir)] of 04-Testing/iteration-N, sorted by N numerically."""
+    base = os.path.join(root, "04-Testing")
+    out = []
+    if os.path.isdir(base):
+        with os.scandir(base) as it:
+            for e in it:
+                m = ITER_RE.match(e.name)
+                if m and e.is_dir():
+                    out.append((int(m.group(1)), e.path))
+    return sorted(out)
+
+
+def _java_methods(root):
+    """{'TC-001': [file, ...]} for tcNNN_ methods in 03-Implementation/*/src/test/java (tc000 ignored)."""
+    found = {}
+    impl = os.path.join(root, "03-Implementation")
+    if not os.path.isdir(impl):
+        return found
+    with os.scandir(impl) as it:
+        projects = sorted(e.path for e in it if e.is_dir())
+    for proj in projects:
+        tdir = os.path.join(proj, "src", "test", "java")
+        if not os.path.isdir(tdir):
+            continue
+        for path in afcore.walk_files(tdir, (".java",)):
+            with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
+                text = f.read()
+            for m in METHOD_RE.finditer(text):
+                if m.group(1) == "000":
+                    continue
+                found.setdefault("TC-" + m.group(1), []).append(path)
+    return found
+
+
+def trace(project_root):
+    root = project_root
+    paths = {n: os.path.join(root, n) for n in ("requirements.md", "test-cases.json", "step-document.json")}
+    missing = [n for n, p in paths.items() if not os.path.isfile(p)]
+    if missing:
+        return [_err("TR0", paths[n], "missing required file %s" % n) for n in missing]
+
+    findings = []
+    with open(paths["requirements.md"], "r", encoding="utf-8-sig") as f:
+        req_ids = [r["id"] for r in afcore.parse_id_table(f.read(), "REQ")]
+    tcdoc, e1 = _read_json(paths["test-cases.json"])
+    sdoc, e2 = _read_json(paths["step-document.json"])
+    for name, err in (("test-cases.json", e1), ("step-document.json", e2)):
+        if err:
+            findings.append(_err("TR0", paths[name], "cannot read %s: %s" % (name, err)))
+    if findings:
+        return findings
+
+    cases = [c for c in (tcdoc.get("cases") or []) if isinstance(c, dict)]
+    tc_ids = set(c.get("id") for c in cases)
+    covered_by_tc = set(r for c in cases for r in (c.get("reqs") or []))
+    covered_by_step = set()
+    for mod in sdoc.get("modules") or []:
+        for st in mod.get("steps") or []:
+            covered_by_step.update(st.get("reqs") or [])
+
+    for rid in req_ids:
+        if rid not in covered_by_tc:
+            findings.append(_err("TR1", paths["requirements.md"], "%s has no test case" % rid))
+        if rid not in covered_by_step:
+            findings.append(_err("TR2", paths["step-document.json"], "%s has no step" % rid))
+
+    java = _java_methods(root)
+    iters = _iterations(root)
+    mapped = set()
+    for _, d in iters:
+        mp = os.path.join(d, "tc-map.json")
+        if os.path.isfile(mp):
+            data, _err_ = _read_json(mp)
+            if isinstance(data, dict):
+                mapped.update(k for k, v in data.items() if v)
+
+    for c in cases:
+        cid = c.get("id")
+        if c.get("status") == "approved" and cid not in java and cid not in mapped:
+            findings.append(_err("TR3", paths["test-cases.json"], "%s is approved but has no automated test" % cid))
+
+    for tid in sorted(java):
+        if tid not in tc_ids:
+            for p in java[tid]:
+                findings.append(_err("TR4", p, "test method for %s, which is not in test-cases.json" % tid))
+
+    if iters:
+        n, d = iters[-1]
+        rp = os.path.join(d, "results.json")
+        if os.path.isfile(rp):
+            data, err = _read_json(rp)
+            if err:
+                findings.append(_err("TR0", rp, "cannot read results.json: %s" % err))
+            elif isinstance(data, dict):
+                for cid, st in sorted((data.get("cases") or {}).items()):
+                    if st == "fail":
+                        findings.append(_err("TR5", rp, "%s failed in iteration-%d" % (cid, n)))
+    return findings
+
+
+def main(argv):
+    if len(argv) != 2:
+        print("usage: trace_check.py <project_root>", file=sys.stderr)
+        return 1
+    return afcore.report(trace(argv[1]))
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -1,0 +1,2 @@
+{"schema": "af-results/1", "iteration": 1, "environment": {"maven": true, "browser": true},
+ "cases": {"TC-001": "pass", "TC-002": "pass"}, "verdict": "PASS"}
