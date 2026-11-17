@@ -1,0 +1,93 @@
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+import afcore  # noqa: E402
+
+FIX = os.path.join(HERE, "fixtures")
+
+
+class AfcoreTests(unittest.TestCase):
+    def test_id_patterns(self):
+        self.assertTrue(afcore.ID_RE["REQ"].fullmatch("REQ-001"))
+        self.assertFalse(afcore.ID_RE["REQ"].fullmatch("REQ-1"))
+        self.assertTrue(afcore.ID_RE["STEP"].fullmatch("MOD_login.S010"))
+        self.assertFalse(afcore.ID_RE["MOD"].fullmatch("MOD_login.S010"))
+        self.assertTrue(afcore.ID_RE["LOC"].fullmatch("LOC_user_id"))
+
+    def test_constants(self):
+        self.assertEqual(len(afcore.ACTIONS), 21)
+        self.assertEqual(afcore.PHASES[0], "intake")
+        self.assertEqual(afcore.TARGETS, ("java-selenium", "playwright", "ae"))
+        self.assertNotIn("index", afcore.STRATEGY_BY)
+
+    def test_parse_id_table(self):
+        with open(os.path.join(FIX, "requirements_ok.md"), encoding="utf-8") as f:
+            rows = afcore.parse_id_table(f.read(), "REQ")
+        self.assertEqual([r["id"] for r in rows], ["REQ-001", "REQ-002", "REQ-003"])
+        self.assertEqual(rows[0]["cells"][3], "P1")
+
+    def test_dump_load_roundtrip_utf8_bom(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "a.json")
+            with open(p, "wb") as f:
+                f.write(b"\xef\xbb\xbf" + '{"k": "café"}'.encode("utf-8"))
+            self.assertEqual(afcore.load_json(p), {"k": "café"})
+            afcore.dump_json(p, {"k": "café"})
+            with open(p, "rb") as f:
+                raw = f.read()
+            self.assertFalse(raw.startswith(b"\xef\xbb\xbf"))
+            self.assertTrue(raw.endswith(b"\n"))
+            self.assertIn("café".encode("utf-8"), raw)
+
+    def _touch(self, *parts):
+        p = os.path.join(*parts)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        open(p, "w").close()
+
+    def test_walk_files_skips_target_and_raw(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._touch(d, "a", "x.json")
+            self._touch(d, "target", "y.json")
+            self._touch(d, "raw", "z.json")
+            self._touch(d, "a", "raw", "w.json")
+            self._touch(d, "a", "n.txt")
+            got = afcore.walk_files(d, (".json",))
+            self.assertEqual([os.path.basename(p) for p in got], ["x.json"])
+
+    def test_bracket_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._touch(d, "ws [x] y", "sub", "f.html")
+            got = afcore.walk_files(os.path.join(d, "ws [x] y"), (".html",))
+            self.assertEqual(len(got), 1)
+
+    def test_classify_text(self):
+        c = afcore.classify_text
+        self.assertEqual(c("label", "User ID"), "keep")
+        self.assertEqual(c("td", "Jane Roe"), "replace")
+        self.assertEqual(c("button", "Page 2"), "replace")
+        self.assertEqual(c("a", "x@y.org"), "replace")
+        self.assertEqual(c("label", "a" * 41), "replace")
+        self.assertEqual(c("label", "a" * 40), "keep")
+
+    def test_is_dynamic_id(self):
+        self.assertTrue(afcore.is_dynamic_id("row_48213"))
+        self.assertFalse(afcore.is_dynamic_id("Account_ID"))
+        self.assertTrue(afcore.is_dynamic_id("a1b2c3d4e5"))
+        self.assertTrue(afcore.is_dynamic_id("3f2504e0-4f89-11d3-9a0c-0305e82c3301"))
+
+    def test_report_exit_codes(self):
+        F = afcore.Finding
+        self.assertEqual(afcore.report([]), 0)
+        self.assertEqual(afcore.report([F("V12", "warn", "p", "m")]), 2)
+        self.assertEqual(afcore.report([F("V12", "warn", "p", "m"), F("V2", "error", "p", "m")]), 1)
+
+    def test_param_re(self):
+        self.assertEqual(afcore.PARAM_RE.findall("a ${x_1.user} ${y}"), ["x_1", "y"])
+
+
+if __name__ == "__main__":
+    unittest.main()
