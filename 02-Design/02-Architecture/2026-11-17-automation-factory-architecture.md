@@ -556,9 +556,13 @@ against the real system (owner's action, UAT first).
   h1–h6, a` (and text predicates on those tags) when it is ≤ 40 chars and has no digit or `@`; replace everything
   else. So html mode can never fail its own leak check.
 - `leak_check.py <project_root>` collects the recorded data from `01-Resources/raw/`: journey `value`s; text
-  literals from every XPath in `allPossibleXPaths`/`xPath` that `classify_text` would replace; `linkText` text;
-  dynamic attribute values; `stepName`s failing the name rule; HTML `value` attributes and text nodes that
-  `classify_text` replaces. It keeps those with ≥ 4 chars and fails if any appears in any other workspace file.
+  literals from every XPath in `allPossibleXPaths`/`xPath`/`iframeXPath` that `classify_text` would replace;
+  `linkText` visible text that `classify_text("a", …)` would replace (kept link text such as "LOG IN" is not
+  recorded data — one classifier, D14); dynamic attribute values; `stepName`s failing the name rule; URL query and
+  fragment parameter values (URL-decoded; a Safe Links `url` parameter is unwrapped and its own query values
+  collected too); HTML `value` attributes and text nodes that `classify_text` replaces. It keeps those with ≥ 4
+  chars and fails if any appears in any other workspace file, also in JSON-escaped, HTML-escaped or URL-encoded
+  form.
 - `01-Resources/raw/` is git-ignored. Samples used to test the factory are **synthetic** (section 14); the real
   `01-Resources/EG_Journey/` files are never committed and never copied into the plugin.
 
