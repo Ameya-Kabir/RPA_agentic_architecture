@@ -76,7 +76,7 @@ class TraceTests(unittest.TestCase):
         self.assertEqual(self.codes(), [])
 
     def test_orphan_test_method(self):
-        self.write(JAVA, self.read(JAVA).replace("}\n", "    void tc009_ghost() {}\n}\n"))
+        self.write(JAVA, self.read(JAVA).rstrip().rstrip("}") + "    void tc009_ghost() {}\n}\n")
         fs = [f for f in trace_check.trace(self.root) if f.code == "TR4"]
         self.assertEqual(len(fs), 1)
         self.assertIn("TC-009", fs[0].message)
