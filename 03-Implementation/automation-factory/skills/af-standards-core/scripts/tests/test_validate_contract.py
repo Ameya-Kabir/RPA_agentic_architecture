@@ -293,6 +293,18 @@ class MalformedShapeTests(unittest.TestCase):
         tc["cases"].append("TC-003")
         self.assertIn("TCV8", codes(vc.validate_testcases(tc)))
 
+    def test_tcv1_unhashable_id(self):
+        for bad in (["x"], {"a": 1}, 5):
+            tc = fx("testcases_ok.json")
+            tc["cases"][0]["id"] = bad
+            self.assertIn("TCV1", codes(vc.validate_testcases(tc)), bad)
+
+    def test_v13_unhashable_get_value_output(self):
+        self.sd["modules"][2]["steps"][0]["output"] = ["patient_name"]
+        vc.validate_stepdoc(self.sd)  # must not raise
+        self.sd["locators"]["LOC_user_id"]["strategies"][0]["value"] = "${x}"
+        self.assertIn("V13", codes(vc.validate_stepdoc(self.sd)))
+
     def test_tcv8_cases_not_list(self):
         tc = fx("testcases_ok.json")
         tc["cases"] = {}

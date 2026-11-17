@@ -229,8 +229,8 @@ def _check_v13(doc, params, by_id, flow_order):
         if not isinstance(loc, dict):
             continue
         limit = first_use.get(lid, len(seq))
-        earlier = {s.get("output") for s in seq[:limit]
-                   if s.get("action") == "get_value" and s.get("output")}
+        earlier = {s["output"] for s in seq[:limit]
+                   if s.get("action") == "get_value" and isinstance(s.get("output"), str)}
         for group in ("frames", "strategies"):
             items = loc.get(group)
             for i, s in enumerate(items if isinstance(items, list) else []):
@@ -281,7 +281,8 @@ def validate_testcases(doc, stepdoc=None):
             out.append(_f("TCV1", path, "test case id must match TC-nnn"))
         if isinstance(cid, str) and cid in seen:
             out.append(_f("TCV4", path, "duplicate test case id"))
-        seen.add(cid)
+        if isinstance(cid, str):
+            seen.add(cid)
         if not isinstance(c.get("kind"), str) or c.get("kind") not in KINDS:
             out.append(_f("TCV2", path, "kind must be one of %s" % ", ".join(KINDS)))
         reqs = c.get("reqs")
