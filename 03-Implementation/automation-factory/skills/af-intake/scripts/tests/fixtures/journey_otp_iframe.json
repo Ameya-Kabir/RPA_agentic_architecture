@@ -1,0 +1,23 @@
+{
+  "browser": "Google Chrome",
+  "URL": "https://portal.example.test/auth/otp.asp?code=735-9921",
+  "actions": [
+    {"eventType": "Web Set Value", "id": "otpCode", "className": "otp", "tagName": "INPUT",
+     "cssSelector": "#otpCode", "xPath": "//*[@id='otpCode']", "absXPath": "/html/body/form/input",
+     "name": "otpCode", "iframeIndices": "0", "iframeXPath": "//iframe[@id='Login2FA-IFrame']",
+     "stepName": "Passcode", "value": "735-9921", "linkText": "",
+     "allPossibleXPaths": ["//input[@id='otpCode']", "//input[@placeholder='Enter code 6 digits']"]},
+    {"eventType": "Web Click", "id": "btnVerify", "className": "btn", "tagName": "BUTTON",
+     "cssSelector": "#btnVerify", "xPath": "//*[@id='btnVerify']", "absXPath": "/html/body/form/button",
+     "name": "", "iframeIndices": "0", "iframeXPath": "", "stepName": "Verify", "value": "", "linkText": "",
+     "allPossibleXPaths": ["//button[@id='btnVerify']"]},
+    {"eventType": "Web Click", "id": "btnDone", "className": "btn", "tagName": "BUTTON",
+     "cssSelector": "#btnDone", "xPath": "//*[@id='btnDone']", "absXPath": "/html/body/div/button",
+     "name": "", "iframeIndices": "0,1", "iframeXPath": "//iframe[@id='outer'],//iframe[contains(@name,'inner')]",
+     "stepName": "Done", "value": "", "linkText": "", "allPossibleXPaths": ["//button[@id='btnDone']"]},
+    {"eventType": "Web Click", "id": "chkAgree", "className": "chk", "tagName": "INPUT",
+     "cssSelector": "#chkAgree", "xPath": "//*[@id='chkAgree']", "absXPath": "/html/body/div/input",
+     "name": "agree", "iframeIndices": "2", "iframeXPath": "//iframe[@id='frame_77812']",
+     "stepName": "Agree", "value": "", "linkText": "", "allPossibleXPaths": ["//input[@id='chkAgree']"]}
+  ]
+}

@@ -1,0 +1,20 @@
+﻿{
+  "browser": "Google Chrome",
+  "URL": "https://portal.example.test/app/48213/login.asp?session=a1b2c3d4e5f6&user=pat.doe%40mail.example.test#tab=Jane%20Roe",
+  "actions": [
+    {"eventType": "Web Set Value", "id": "Account_ID", "className": "login-text", "tagName": "INPUT",
+     "cssSelector": "#Account_ID", "xPath": "//*[@id=\"Account_ID\"]", "absXPath": "/html/body/form/div[1]/input",
+     "name": "Account_ID", "iframeIndices": "", "iframeXPath": "", "stepName": "User ID", "value": "user-x1",
+     "linkText": "", "allPossibleXPaths": ["//input[@id='Account_ID']",
+       "//form[@name='loginForm']//input[@name='Account_ID']", "//input[@name='Account_ID' and @type='text']"]},
+    {"eventType": "Web Set Value", "id": "Account_PWD", "className": "login-text", "tagName": "INPUT",
+     "cssSelector": "#Account_PWD", "xPath": "//*[@id=\"Account_PWD\"]", "absXPath": "/html/body/form/div[2]/input",
+     "name": "Account_PWD", "iframeIndices": "", "iframeXPath": "", "stepName": "Password", "value": "S3cret-Pw!9",
+     "linkText": "", "allPossibleXPaths": ["//input[@id='Account_PWD']",
+       "//input[@name='Account_PWD' and @type='password']"]},
+    {"eventType": "Web Click", "id": "", "className": "btn btn-login", "tagName": "BUTTON",
+     "cssSelector": "button.btn-login", "xPath": "//button[text()='Sign In']", "absXPath": "/html/body/form/button",
+     "name": "", "iframeIndices": "", "iframeXPath": "", "stepName": "Sign In", "value": "", "linkText": "",
+     "allPossibleXPaths": ["//button[text()='Sign In']", "//button[@type='submit']"]}
+  ]
+}
