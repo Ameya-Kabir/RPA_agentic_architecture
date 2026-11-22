@@ -20,7 +20,7 @@
      "linkText": "", "allPossibleXPaths": ["//input[@id='findBox']"]},
     {"eventType": "Web Click", "id": "", "className": "", "tagName": "LABEL", "cssSelector": "label.rem",
      "xPath": "//label[text()='Remember Me']", "absXPath": "/html/body/div[2]/label", "stepName": "Remember Me",
-     "value": "", "allPossibleXPaths": ["//label[text()='Remember Me']"]},
+     "value": "", "allPossibleXPaths": ["//label[text()='Remember Me']", "//label[@for='chkRemember']"]},
     {"eventType": "Web Click", "id": "chkRemember", "className": "chk", "tagName": "INPUT",
      "cssSelector": "#chkRemember", "xPath": "//*[@id='chkRemember']", "absXPath": "/html/body/div[2]/input",
      "stepName": "Remember Me", "value": "",

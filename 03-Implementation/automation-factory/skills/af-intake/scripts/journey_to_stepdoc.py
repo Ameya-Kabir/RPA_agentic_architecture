@@ -4,41 +4,37 @@
 Usage: python -I -B journey_to_stepdoc.py <journey.json>... --project N --out <step-document.json>
            --notes <intake-notes.md> [--manifest <journeys.json>] [--merge] [--force]
 
-Every recorded value is replaced on the way (spec section 12): values become ${parameters}, text predicates that
-classify_text replaces become ${row_key}/${link_text}, dynamic ids are never kept, page URLs (scheme + host + path,
-dynamic segments -> {id}) go only into the notes. Nothing recorded is ever printed; output is counts only.
-Exit 0 written, 1 refused or failed.
+Every recorded value is replaced on the way (spec section 12, rules in locator_rules.py): values become
+${parameters}, text predicates that classify_text replaces become ${<locator>_text}, dynamic ids are never kept,
+page URLs (scheme + host + path, dynamic segments -> {id}) go only into the notes. Nothing recorded is ever printed;
+output is counts only. Exit 0 written, 1 refused or failed. An existing output that is reviewed is refused without
+--force; an output that cannot be read, or (with --merge) is not a JSON object, is refused even with --force.
 """
 import argparse
 import copy
 import difflib
-import html
 import json
 import os
 import re
 import sys
 import urllib.parse
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "af-standards-core",
-                                "scripts"))
-import afcore  # noqa: E402
-import leak_check  # noqa: E402  (xpath_literals: the one XPath literal parser, shared with the checker)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from locator_rules import (  # noqa: E402,F401  (re-exported: the brief's interface lives here)
+    CSS_ATTRS, Taint, _str, frame_chain, frames_of, parameterize_text, rank_strategies, sanitize_url, tag_of,
+    unique as _unique)
+import afcore  # noqa: E402  (on sys.path via locator_rules)
+import leak_check  # noqa: E402
 import validate_contract  # noqa: E402
 
 EVENT_MAP = {"Web Click": "click", "Web Set Value": "set_value", "Web Get Value": "get_value"}
 LOCATOR_FIELDS = ("id", "name", "cssSelector", "xPath", "absXPath", "allPossibleXPaths")
 OVERLAY_RE = re.compile(r"(?i)overlay|loading|spinner")
-SECRET_RE = re.compile(r"password|pass|otp|code|secret|token")
-STABLE_ATTRS = frozenset(("placeholder", "name", "id", "title", "type", "alt", "value", "for", "role"))
-CSS_DATA_RE = re.compile(r"(?i)\[\s*(value|title|aria-label|alt|placeholder|href|src)\b|:contains\(|@")
-ATTR_RE = re.compile(r"@([\w:.-]+)")
-LIT_RE = re.compile(r"'[^']*'|\"[^\"]*\"")
-ANCHOR_RE = re.compile(r"(?:^|/)\s*(?:[\w-]+::)?[A-Za-z_][\w.-]*\s*(?=[\[/)\]]|$)")
+SECRET_RE = re.compile(r"password|pass|pwd|otp|code|secret|token")
+PW_XPATH_RE = re.compile(r"(?i)@type\s*=\s*['\"]password['\"]")
+FOR_XPATH_RE = re.compile(r"@for\s*=\s*['\"]([^'\"]*)['\"]")
 EVENT_NAME_RE = re.compile(r"[A-Za-z][A-Za-z ]{0,40}")
-SAFELINKS = "safelinks.protection.outlook.com"
 ROW_PARAM = {"type": "string", "required": False, "secret": False, "description": "row selector value"}
-MIN_TAINT = 4
-MAX_STRATEGIES = 4
 MAX_STEPS = 99
 NEAR_DUP_RATIO = 0.6  # spec 6.1.4 (lowered from 0.8 on 2026-11-22)
 STEM_SUFFIX_RE = re.compile(r"(?i)[ _.-](?:new|old|copy|v\d+|\d{6,8})$")
@@ -48,61 +44,23 @@ SIG_FIELDS = ("id", "name", "xPath", "cssSelector", "absXPath")
 class JourneyError(ValueError):
     """An input could not be used. Carries only the file name, never content."""
 
-    def __init__(self, path, reason):
+    def __init__(self, path, reason, code="J0"):
         super().__init__("%s: %s" % (os.path.basename(path), reason))
-        self.path, self.reason = path, reason
+        self.path, self.reason, self.code = path, reason, code
 
-
-# ------------------------------------------------------------------ helpers
 
 def _snake(s):
     s = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", s or "")
     return re.sub(r"_+", "_", re.sub(r"[^A-Za-z0-9]+", "_", s)).strip("_").lower()
 
 
-def _unique(base, used):
-    if base not in used:
-        return base
-    n = 2
-    while "%s_%d" % (base, n) in used:
-        n += 1
-    return "%s_%d" % (base, n)
+def _xpaths(a):
+    return [x for x in [a.get("xPath")] + list(a.get("allPossibleXPaths") or []) if isinstance(x, str)]
 
 
-def _tag(action):
-    t = action.get("tagName")
-    return t.strip().lower() if isinstance(t, str) else ""
-
-
-def _str(v):
-    return v.strip() if isinstance(v, str) else ""
-
-
-class Taint:
-    """Recorded strings of all journeys of a run: anything derived from a journey that contains one is never
-    written (case-insensitive). Owner-given names (file labels, module ids) use `exact=True`, as leak_check does."""
-
-    def __init__(self, values=()):
-        self.idx = ({}, {})  # prefix of 4 -> length -> values (folded, exact)
-        for v in values:
-            v = v.strip()
-            if len(v) >= MIN_TAINT:
-                for k, w in ((0, v.lower()), (1, v)):
-                    self.idx[k].setdefault(w[:4], {}).setdefault(len(w), set()).add(w)
-
-    def hit(self, s, exact=False):
-        s = (s or "") if exact else (s or "").lower()
-        idx = self.idx[1 if exact else 0]
-        for i in range(len(s) - MIN_TAINT + 1):
-            for n, vs in idx.get(s[i:i + 4], {}).items():
-                if s[i:i + n] in vs:
-                    return True
-        return False
-
-
-def _visible(link):
-    text = re.sub(r"<[^>]*>", " ", html.unescape(html.unescape(link or "")))
-    return " ".join(text.split())
+def _css_lits(a):
+    css = a.get("cssSelector")
+    return list(leak_check.css_literals(css, tag_of(a))) if isinstance(css, str) else []
 
 
 def _url_values(url, out, depth=0):
@@ -118,13 +76,14 @@ def _url_values(url, out, depth=0):
     for part in (query, frag.partition("?")[2] or frag):
         for k, v in urllib.parse.parse_qsl(part):
             out.add(v)
-            if k.lower() == "url" and host.endswith(SAFELINKS):
+            if k.lower() == "url" and host.endswith(leak_check.SAFELINKS_HOST):
                 _url_values(v, out, depth + 1)
         out.update(x.split("=", 1)[1] for x in part.split("&") if "=" in x)
 
 
 def taint_values(journeys):
-    """Recorded strings of the run: values, link text, untrusted step names, replaced XPath literals, URL query."""
+    """Recorded strings of the run: values, link text, untrusted step names, replaced XPath literals, CSS literals
+    outside the CSS allowlist, URL query values."""
     out = set()
     for j in journeys:
         _url_values(j.get("URL"), out)
@@ -132,17 +91,19 @@ def taint_values(journeys):
             if not isinstance(a, dict):
                 continue
             out.add(_str(a.get("value")))
-            out.add(_visible(a.get("linkText")))
+            if isinstance(a.get("linkText"), str):
+                out.add(leak_check.visible_text(a["linkText"]))
             step = a.get("stepName")
             if isinstance(step, str) and afcore.safe_step_name(step, a.get("tagName")) is None:
                 out.add(step.strip())
             _url_values(a.get("URL"), out)
-            xs = [a.get("xPath"), a.get("iframeXPath")] + list(a.get("allPossibleXPaths") or [])
-            for x in xs:
-                if isinstance(x, str):
-                    for kind, ptag, lit in leak_check.xpath_literals(x, _tag(a) or "*"):
-                        if kind == "value" or (kind == "text" and afcore.classify_text(ptag, lit) == "replace"):
-                            out.add(lit)
+            for x in _xpaths(a) + ([a["iframeXPath"]] if isinstance(a.get("iframeXPath"), str) else []):
+                for kind, ptag, lit in leak_check.xpath_literals(x, tag_of(a)):
+                    if kind == "value" or (kind == "text" and afcore.classify_text(ptag, lit) == "replace"):
+                        out.add(lit)
+            for attr, _, lit in _css_lits(a):
+                if lit and (attr not in CSS_ATTRS or afcore.is_dynamic_id(lit)):
+                    out.add(lit)
     return {v for v in out if isinstance(v, str) and v.strip()}
 
 
@@ -176,6 +137,23 @@ def _same_element(a, b):
     return any(_str(a.get(f)) and _str(a.get(f)) == _str(b.get(f)) for f in ("absXPath", "xPath", "id"))
 
 
+def _label_for(a):
+    """The `for` of a recorded LABEL: its own field, an @for XPath predicate or a CSS [for=...]."""
+    if _str(a.get("for")):
+        return _str(a.get("for"))
+    for x in _xpaths(a):
+        m = FOR_XPATH_RE.search(x)
+        if m:
+            return m.group(1).strip()
+    return next((_str(lit) for attr, _, lit in _css_lits(a) if attr == "for" and lit), "")
+
+
+def _is_password(a):
+    """I3: any recorded XPath or CSS says type=password."""
+    return any(PW_XPATH_RE.search(x) for x in _xpaths(a)) or any(
+        attr == "type" and _str(lit).lower() == "password" for attr, _, lit in _css_lits(a))
+
+
 def clean_actions(actions):
     drops = {"echo": 0, "overlay": 0, "collapsed": 0}
     kept = []
@@ -192,7 +170,8 @@ def clean_actions(actions):
         prev = out[-1] if out else None
         if prev is not None and prev.get("eventType") == "Web Click" and (
                 (a.get("eventType") == "Web Set Value" and _same_element(prev, a))
-                or (_tag(prev) == "label" and a.get("eventType") == "Web Click" and _tag(a) == "input")):
+                or (tag_of(prev) == "label" and a.get("eventType") == "Web Click" and tag_of(a) == "input"
+                    and _label_for(prev) and _label_for(prev) == _str(a.get("id")))):
             out[-1] = a
             drops["collapsed"] += 1
             continue
@@ -200,155 +179,7 @@ def clean_actions(actions):
     return out, drops
 
 
-# ------------------------------------------------------------------ strategies
-
-def _anchored(xpath):
-    return bool(ANCHOR_RE.search(LIT_RE.sub("''", xpath)))
-
-
-def parameterize_text(strategy, tag, used, names=None, base=None):
-    """Keep, parameterize or drop an XPath strategy by its predicate literals (spec section 12, ruling 1).
-
-    Returns (strategy or None, new step input or None). `names` (literal -> name, in memory only) shares one
-    parameter per recorded literal; a new name is `base` (default row_key / link_text), suffixed on a clash.
-    """
-    if strategy.get("by") != "xpath":
-        return strategy, None
-    x = strategy.get("value") or ""
-    replace, kept = [], False
-    for kind, ptag, lit in leak_check.xpath_literals(x, (tag or "*").lower()):
-        if kind == "value" or (kind == "text" and afcore.classify_text(ptag, lit) == "replace"):
-            if lit not in [r for r, _ in replace]:
-                replace.append((lit, ptag))
-        elif kind == "attr":
-            if afcore.is_dynamic_id(lit) or re.search(r"[@?#&=]", lit):
-                return None, None
-            kept = True
-        else:
-            kept = True
-    if not replace:
-        return strategy, None
-    if len(replace) > 1:
-        return None, None
-    lit, ptag = replace[0]
-    name = (names or {}).get(lit) or _unique(base or ("link_text" if ptag == "a" else "row_key"), used)
-    new = x.replace("'%s'" % lit, "'${%s}'" % name).replace('"%s"' % lit, '"${%s}"' % name)
-    if lit in new or (not kept and not _anchored(new)):  # not replaced in place (unterminated): fail closed
-        return None, None
-    used.add(name)
-    if names is not None:
-        names[lit] = name
-    return {"by": "xpath", "value": new}, name
-
-
-def _stable_xpath(x):
-    if not x.startswith(("//", ".//", "(//")) or "[" not in x:
-        return False
-    attrs = [a.lower() for a in ATTR_RE.findall(LIT_RE.sub("''", x))]
-    return all(a in STABLE_ATTRS or a.startswith("aria-") for a in attrs)
-
-
-def _xpath_rank(item):
-    i, x = item
-    bare = LIT_RE.sub("''", x)
-    return (len(ATTR_RE.findall(bare)) != 2, not re.search(r"(?:^|/)form\b", bare), i)
-
-
-def rank_strategies(action, used, taint=None, stats=None, names=None, base=None):
-    """Up to 4 strategies, most stable first, absolute XPath last; and the new step inputs they need."""
-    tag, cands = _tag(action), []
-    names = {} if names is None else names
-    for f in ("id", "name"):
-        v = _str(action.get(f))
-        if v and not afcore.is_dynamic_id(v) and not re.search(r"[@\s]", v):
-            cands.append({"by": f, "value": v})
-    xps = []
-    for x in [action.get("xPath")] + list(action.get("allPossibleXPaths") or []):
-        if isinstance(x, str) and x.strip() and x.strip() not in xps:
-            xps.append(x.strip())
-    for _, x in sorted(((i, x) for i, x in enumerate(xps) if _stable_xpath(x)), key=_xpath_rank):
-        cands.append({"by": "xpath", "value": x})
-    css = _str(action.get("cssSelector"))
-    if css and "nth-of-type" not in css and not afcore.is_dynamic_id(css) and not CSS_DATA_RE.search(css):
-        cands.append({"by": "css", "value": css})
-    absx = _str(action.get("absXPath"))
-    absx = "/" + absx if absx[:1].isalpha() else absx  # the AE recorder writes "html/body/..."
-    out, abs_s = [], None
-    for s in cands + ([{"by": "xpath", "value": absx, "abs": True}] if absx.startswith("/") else []):
-        is_abs = s.pop("abs", False)
-        s2, _ = parameterize_text(s, tag, used, names, base)
-        if s2 is None or (taint is not None and taint.hit(s2["value"])):
-            if stats is not None:
-                stats["dropped"] += 1
-            continue
-        if is_abs:
-            abs_s = s2
-        elif s2 not in out:
-            out.append(s2)
-    final = out[:MAX_STRATEGIES - (abs_s is not None)] + ([abs_s] if abs_s and abs_s not in out else [])
-    inputs = []
-    for s in final:
-        for n in afcore.PARAM_RE.findall(s["value"]):
-            if n not in inputs:
-                inputs.append(n)
-    if stats is not None:
-        stats["parameterized"] += sum(1 for s in final if "${" in s["value"])
-    return final, inputs
-
-
-def _split_top(s):
-    parts, depth, quote, cur = [], 0, None, ""
-    for c in s:
-        if quote:
-            quote = None if c == quote else quote
-        elif c in "'\"":
-            quote = c
-        elif c in "[(":
-            depth += 1
-        elif c in "])":
-            depth -= 1
-        elif c == "," and depth == 0:
-            parts.append(cur.strip())
-            cur = ""
-            continue
-        cur += c
-    return [p for p in parts + [cur.strip()] if p]
-
-
-def _indices(v):
-    if isinstance(v, bool):
-        return []
-    if isinstance(v, int):
-        return [v] if v >= 0 else []
-    items = v if isinstance(v, list) else str(v or "").split(",")
-    out = []
-    for t in items:
-        try:
-            n = int(str(t).strip())
-        except ValueError:
-            continue
-        if n >= 0:
-            out.append(n)
-    return out
-
-
-def frames_of(action, taint=None):
-    """Frame chain, outermost first: iframeXPath (split on top-level commas) or iframeIndices per level."""
-    xs = _split_top(_str(action.get("iframeXPath")))
-    idx = _indices(action.get("iframeIndices"))
-    frames = []
-    for i in range(max(len(xs), len(idx))):
-        s = None
-        if i < len(xs):
-            s, name = parameterize_text({"by": "xpath", "value": xs[i]}, "iframe", set())
-            if name or (s is not None and taint is not None and taint.hit(s["value"])):
-                s = None
-        if s is None and i < len(idx):
-            s = {"by": "index", "value": idx[i]}
-        if s is not None:
-            frames.append(s)
-    return frames
-
+# ------------------------------------------------------------------ signatures and names
 
 def _sig_best(action, taint=None):
     """The best stable strategy for identity: the recorder's primary fields in stability order (they do not vary
@@ -359,7 +190,7 @@ def _sig_best(action, taint=None):
             if st:
                 return st[0]
     st, _ = rank_strategies(action, set(), taint)
-    return st[0] if st else {"by": "none", "value": _tag(action)}
+    return st[0] if st else {"by": "none", "value": tag_of(action)}
 
 
 def _sig(kind, frames, best):
@@ -368,7 +199,9 @@ def _sig(kind, frames, best):
 
 def signature(action, taint=None):
     """Frame chain + best stable strategy (+ action kind); parameter names blanked; never a value."""
-    return _sig(EVENT_MAP.get(action.get("eventType"), "custom"), frames_of(action, taint), _sig_best(action, taint))
+    frames, unresolved = frame_chain(action, taint)
+    frames = frames + ([{"by": "unresolved"}] if unresolved else [])
+    return _sig(EVENT_MAP.get(action.get("eventType"), "custom"), frames, _sig_best(action, taint))
 
 
 def placeholder_name(action, used, taint=None):
@@ -381,8 +214,7 @@ def placeholder_name(action, used, taint=None):
             name = _unique(n, used)
             used.add(name)
             return name
-    base = _snake(_tag(action))
-    base = base if base and base[0].isalpha() else "element"
+    base = _snake(tag_of(action)) or "el"
     n = 1
     while "%s_%d" % (base, n) in used:
         n += 1
@@ -390,43 +222,11 @@ def placeholder_name(action, used, taint=None):
     return "%s_%d" % (base, n)
 
 
-def sanitize_url(url, taint=None, _depth=0):
-    """Scheme + host + path; dynamic (or recorded) path segments -> {id}; Safe Links unwrapped; '' if unusable.
-
-    When the result still contains a recorded string (a Safe Links or return-url value is a whole URL), path
-    segments are replaced by {id} from the end until it does not; if even scheme + host does, ''.
-    """
-    try:
-        p = urllib.parse.urlsplit((url or "").strip())
-        host, port = (p.hostname or "").lower(), p.port
-    except (ValueError, AttributeError):
-        return ""
-    if host == SAFELINKS or host.endswith("." + SAFELINKS):
-        inner = [v for k, v in urllib.parse.parse_qsl(p.query) if k.lower() == "url"]
-        return sanitize_url(inner[0], taint, _depth + 1) if inner and _depth < 3 else ""
-    if not p.scheme or not host:
-        return ""
-    segs = []
-    for seg in p.path.split("/"):
-        dec = urllib.parse.unquote(seg)
-        bad = afcore.is_dynamic_id(seg) or afcore.is_dynamic_id(dec) or "@" in dec or (taint and taint.hit(dec))
-        segs.append("{id}" if seg and bad else seg)
-    netloc = ("[%s]" % host if ":" in host else host) + (":%d" % port if port else "")
-    out = "%s://%s%s" % (p.scheme.lower(), netloc, "/".join(segs))
-    for i in range(len(segs) - 1, -1, -1):
-        if not (taint and taint.hit(out)):
-            return out
-        if segs[i] and segs[i] != "{id}":
-            segs[i] = "{id}"
-            out = "%s://%s%s" % (p.scheme.lower(), netloc, "/".join(segs))
-    return "" if taint and taint.hit(out) else out
-
-
 # ------------------------------------------------------------------ modules
 
 def _describe(action, taint):
     safe = afcore.safe_step_name(action.get("stepName"), action.get("tagName"))
-    tag = _tag(action) or "page"
+    tag = tag_of(action)
     return "%s (%s)" % (safe, tag) if safe and not (taint and taint.hit(safe)) else "%s element" % tag
 
 
@@ -436,13 +236,19 @@ def journey_to_module(journey, module_id, source, used, taint=None):
     actions = actions if isinstance(actions, list) else []
     index = {id(a): i for i, a in enumerate(actions)}
     kept, drops = clean_actions(actions)
-    drops.update(parameterized=0, dropped=0, custom=0)
+    drops.update(parameterized=0, dropped=0, taint=0, custom=0)
     locators, params, steps, outputs, by_key = {}, [], [], [], {}
     lit_names, row_params = {}, set()  # spec 6.1.5: recorded literal -> one parameter; in memory, never written
     for a in kept:
         kind = EVENT_MAP.get(a.get("eventType"), "custom")
-        frames = frames_of(a, taint)
+        frames, unresolved = frame_chain(a, taint)
         name = placeholder_name(a, used, taint)  # the locator's short name; new literals become <name>_text
+        if unresolved:  # I2: never a shorter frame chain; the owner names the frame
+            steps.append({"id": "", "action": "custom", "reqs": [], "_frameq": (unresolved, "LOC_" + name),
+                          "description": "frame level %d unresolved for LOC_%s" % (unresolved, name),
+                          "_sig": _sig(kind, frames + [{"by": "unresolved"}], _sig_best(a, taint))})
+            drops["custom"] += 1
+            continue
         strategies, new_inputs = rank_strategies(a, used, taint, drops, lit_names, name + "_text")
         step, lid, fresh = {"id": "", "action": kind}, None, True
         if strategies:
@@ -461,7 +267,7 @@ def journey_to_module(journey, module_id, source, used, taint=None):
         if kind in ("set_value", "get_value") and strategies:
             pname = name
             if kind == "set_value":
-                secret = bool(SECRET_RE.search(pname))
+                secret = bool(SECRET_RE.search(pname)) or _is_password(a)
                 step["value"] = "${%s}" % pname
                 params.append({"name": pname, "type": "credential" if secret else "string", "required": True,
                                "secret": secret, "description": "typed input; recorded value removed"})
@@ -537,6 +343,11 @@ def suffix_twins(a, b):
     return bool(a and b) and a.lower() != b.lower() and base[0] == base[1]
 
 
+def _overlap_pairs(modules):
+    """(called, caller) for every `call` that overlap removal created (before part chaining)."""
+    return {(s["module"], m["id"]) for m in modules for s in m["steps"] if s.get("action") == "call"}
+
+
 def _split_long(modules):
     """Step ids are S010..S990: a module over 99 steps is chained into <id>_part_<n> modules via `call`."""
     out, notes, ids = [], [], {m["id"] for m in modules}
@@ -609,12 +420,17 @@ def _order(items, manifest, taint):
 
 def build_stepdoc(paths, project, manifest=None, reserved=None):
     """One draft step document for all `paths` and the intake-notes Markdown."""
-    items, seen = [], set()
+    items, seen, names = [], set(), set()
     for p in paths:
         key = os.path.normcase(os.path.abspath(p))
-        if key not in seen:
-            seen.add(key)
-            items.append((os.path.basename(p), load_journey(p)))
+        if key in seen:
+            continue
+        seen.add(key)
+        base = os.path.basename(p)
+        if manifest is not None and base.lower() in names:
+            raise JourneyError(p, "two inputs share this file name; journeys.json cannot tell them apart", "J1")
+        names.add(base.lower())
+        items.append((base, load_journey(p)))
     return build_stepdoc_from_journeys(items, project, manifest, reserved)
 
 
@@ -645,14 +461,22 @@ def build_stepdoc_from_journeys(items, project, manifest=None, reserved=None):
                 urls.append((label, su))
     near = near_duplicates(modules, stems=stems)
     modules, overlap_notes = remove_overlaps(modules)
+    resolved = _overlap_pairs(modules)  # I1: containment already became a call
+    near = [(a, b, r) for a, b, r in near if suffix_twins(stems.get(a, ""), stems.get(b, ""))
+            or ((a, b) not in resolved and (b, a) not in resolved)]
     if modules:
         modules[0]["steps"].insert(0, {"id": "", "action": "navigate", "value": "${portal_url}", "reqs": []})
     modules, split_notes = _split_long(modules)
     overlap_notes += split_notes
+    frame_qs = []
     for m in modules:
         for n, s in enumerate(m["steps"], 1):
             s.pop("_sig", None)
             s["id"] = "%s.S%03d" % (m["id"], n * 10)
+            if "_frameq" in s:
+                level, lid = s.pop("_frameq")
+                frame_qs.append("%s: frame level %d of %s could not be identified safely (no usable XPath or "
+                                "index); which frame is it?" % (s["id"], level, lid))
     live = {s["locator"] for m in modules for s in m["steps"] if s.get("locator")}
     locators = {k: v for k, v in locators.items() if k in live}
     outputs = []
@@ -671,17 +495,17 @@ def build_stepdoc_from_journeys(items, project, manifest=None, reserved=None):
               "description": "portal start page (no default)"}]
     plist += [p for p in params if p["name"] in referenced and p["name"] not in {q["name"] for q in plist}]
     called = {s["module"] for m in modules for s in m["steps"] if s["action"] == "call"}
-    questions = []
+    questions = []  # (text, blocking)
     if ask_order:
         how = ("as given on the command line" if manifest is None
                else "by journeys.json, then the journeys it does not list")
-        questions.append("Journeys were ordered %s (%s); confirm the run order or add them to journeys.json."
-                         % (how, ", ".join(m["id"] for m in modules)))
+        questions.append(("Journeys were ordered %s (%s); confirm the run order or add them to journeys.json."
+                          % (how, ", ".join(m["id"] for m in modules)), False))
     for a, b, r in near:
-        questions.append("%s and %s may record the same journey (%s); which one is current?"
-                         % (a, b, _near_reason(a, b, r, stems)))
-    oq = [{"id": "Q-%03d" % (i + 1), "text": t, "blocking": i > 0 or not ask_order}
-          for i, t in enumerate(questions)]
+        questions.append(("%s and %s may record the same journey (%s); which one is current?"
+                          % (a, b, _near_reason(a, b, r, stems)), True))
+    questions += [(t, True) for t in frame_qs]
+    oq = [{"id": "Q-%03d" % (i + 1), "text": t, "blocking": b} for i, (t, b) in enumerate(questions)]
     doc = {"schema": "af-stepdoc/1",
            "meta": {"project": project, "status": "draft",
                     "sources": [{"kind": "journey", "file": label} for label, _, _, _ in rows]},
@@ -709,8 +533,9 @@ def _notes(project, rows, urls, overlaps, near, modules, oq, stems):
     L += ["- %s: %s" % (label, u) for label, u in urls] or ["- none"]
     L += ["", "## Dropped events", "", "| Module | Echo | Overlay | Collapsed |", "|---|---|---|---|"]
     L += ["| %s | %d | %d | %d |" % (mid, d["echo"], d["overlay"], d["collapsed"]) for _, mid, _, d in rows]
-    L += ["", "## Strategies", "", "| Module | Parameterized | Dropped |", "|---|---|---|"]
-    L += ["| %s | %d | %d |" % (mid, d["parameterized"], d["dropped"]) for _, mid, _, d in rows]
+    L += ["", "## Strategies", "", "Dropped: by the locator rules; Tainted: contained a recorded string.", "",
+          "| Module | Parameterized | Dropped | Tainted |", "|---|---|---|---|"]
+    L += ["| %s | %d | %d | %d |" % (mid, d["parameterized"], d["dropped"], d["taint"]) for _, mid, _, d in rows]
     L += ["", "## Overlaps replaced by calls", ""] + (["- " + n for n in overlaps] or ["- none"])
     L += ["", "## Near-duplicates", ""]
     L += ["- %s / %s: %s" % (a, b, _near_reason(a, b, r, stems)) for a, b, r in near] or ["- none"]
@@ -785,7 +610,10 @@ def main(argv=None):
         try:
             existing = afcore.load_json(a.out)
         except (OSError, ValueError):
-            return _err("J1", a.out, "existing step document could not be read")
+            return _err("J1", a.out, "existing step document could not be read; --force does not overwrite it "
+                                     "(move it away first)")
+        if a.merge and not isinstance(existing, dict):
+            return _err("J1", a.out, "existing step document is not a JSON object; refusing to merge")
         meta = existing.get("meta") if isinstance(existing, dict) else None
         if isinstance(meta, dict) and meta.get("status") == "reviewed" and not a.force:
             return _err("J2", a.out, "step document is reviewed; refusing to overwrite (use --force)")
@@ -797,7 +625,7 @@ def main(argv=None):
         reserved = _reserved(existing) if a.merge and isinstance(existing, dict) else None
         doc, notes = build_stepdoc(paths, a.project, manifest, reserved)
     except JourneyError as e:
-        return _err("J0", e.path, e.reason)
+        return _err(e.code, e.path, e.reason)
     added = len(doc["modules"])
     if a.merge and isinstance(existing, dict):
         doc, added = merge_docs(existing, doc)

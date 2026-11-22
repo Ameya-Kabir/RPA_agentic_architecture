@@ -152,11 +152,18 @@ class CleanTests(unittest.TestCase):
         kept, drops = j2s.clean_actions([click, other])
         self.assertEqual(len(kept), 2)
         self.assertEqual(drops["collapsed"], 0)
-        label = {"eventType": "Web Click", "tagName": "LABEL", "xPath": "//label[text()='Agree']"}
+        label = {"eventType": "Web Click", "tagName": "LABEL", "xPath": "//label[text()='Agree']",
+                 "allPossibleXPaths": ["//label[@for='chk']"]}
         box = {"eventType": "Web Click", "tagName": "INPUT", "id": "chk"}
         kept, drops = j2s.clean_actions([label, box])
         self.assertEqual(kept, [box])
         self.assertEqual(drops["collapsed"], 1)
+        # M1: only when the label's for= names the input's id
+        css_label = {"eventType": "Web Click", "tagName": "LABEL", "cssSelector": "label[for=chk]"}
+        self.assertEqual(j2s.clean_actions([css_label, box])[1]["collapsed"], 1)
+        for lab in (dict(label, allPossibleXPaths=[]), dict(label, allPossibleXPaths=["//label[@for='other']"])):
+            kept, drops = j2s.clean_actions([lab, box])
+            self.assertEqual((len(kept), drops["collapsed"]), (2, 0))
 
 
 class FrameTests(unittest.TestCase):
@@ -176,6 +183,26 @@ class FrameTests(unittest.TestCase):
         self.assertEqual(doc["locators"]["LOC_agree"]["frames"], [{"by": "index", "value": 2}])
         self.assertEqual(j2s.frames_of({"iframeIndices": "", "iframeXPath": ""}), [])
         self.assertEqual(errors(doc), [])
+
+
+    def test_unresolved_frame_level_becomes_custom(self):
+        a = {"eventType": "Web Click", "tagName": "BUTTON", "id": "btnGo",
+             "iframeXPath": "//iframe[@id='outer'],//iframe[@title='Jane Roe Chart']", "iframeIndices": ""}
+        self.assertIsNone(j2s.frames_of(a))  # never a shorter chain
+        self.assertEqual(j2s.frame_chain(a), ([{"by": "xpath", "value": "//iframe[@id='outer']"}], 2))
+        doc, notes = j2s.build_stepdoc_from_journeys([("f.json", {"URL": "", "actions": [a]})], "Demo")
+        step = doc["modules"][0]["steps"][1]
+        self.assertEqual(step["action"], "custom")
+        self.assertEqual(step["description"], "frame level 2 unresolved for LOC_btn_go")
+        self.assertNotIn("locator", step)
+        self.assertEqual(doc["locators"], {})
+        q = [q for q in doc["open_questions"] if step["id"] in q["text"]]
+        self.assertEqual(len(q), 1)
+        self.assertTrue(q[0]["blocking"])
+        self.assertNotIn("Jane Roe", json.dumps(doc) + notes)
+        self.assertEqual(errors(doc), [])
+        dyn = dict(a, iframeXPath="//iframe[@id='frame_77812']")
+        self.assertEqual(j2s.frame_chain(dyn), ([], 1))
 
 
 class StrategyTests(unittest.TestCase):
@@ -281,6 +308,65 @@ class StrategyTests(unittest.TestCase):
         self.assertEqual(errors(doc), [])
 
 
+    def test_tainted_count_in_notes(self):
+        a = {"eventType": "Web Click", "tagName": "A", "id": "Logout", "linkText": "Logout",
+             "absXPath": "/html/body/a"}
+        _, notes = j2s.build_stepdoc_from_journeys([("x.json", {"URL": "", "actions": [a]})], "Demo")
+        self.assertIn("| Module | Parameterized | Dropped | Tainted |", notes)
+        self.assertIn("| MOD_x | 0 | 0 | 1 |", notes)
+
+    def test_css_attribute_outside_allowlist_dropped(self):
+        for css in ("td[abbr='Quinn Vale']", "div[data-name='Rowan Pike']", "td[role='cell']",
+                    "span[title='Jane Roe']", "input[value='abcd']", "td[abbr='Kim", "a[href='/x?id=1']"):
+            st, _ = j2s.rank_strategies({"tagName": "TD", "cssSelector": css}, set())
+            self.assertFalse([s for s in st if s["by"] == "css"], css)
+        st, _ = j2s.rank_strategies({"tagName": "INPUT", "cssSelector": "form#f input[name=q][type='text']"}, set())
+        self.assertEqual(st, [{"by": "css", "value": "form#f input[name=q][type='text']"}])
+        j = {"URL": "", "actions": [{"eventType": "Web Click", "tagName": "TD", "absXPath": "html/body/td",
+                                     "cssSelector": "td[abbr='Quinn Vale']"}]}
+        doc, notes = j2s.build_stepdoc_from_journeys([("c.json", j)], "Demo")
+        self.assertNotIn("Quinn", json.dumps(doc) + notes)
+        self.assertEqual(leak_check.collect_from_journey(j), {"Quinn Vale"})  # the gate sees it too
+
+    def test_css_tainted_class_token_dropped(self):
+        acts = [{"eventType": "Web Click", "tagName": "TD", "absXPath": "html/body/td[1]",
+                 "cssSelector": "td.patient-QuinnVale"},
+                {"eventType": "Web Click", "tagName": "TD", "absXPath": "html/body/td[2]",
+                 "cssSelector": "td.cell.deadbeef42"},
+                {"eventType": "Web Set Value", "tagName": "INPUT", "id": "q", "value": "QuinnVale"}]
+        j = {"URL": "", "actions": acts}
+        doc, notes = j2s.build_stepdoc_from_journeys([("c.json", j)], "Demo")
+        text = json.dumps(doc) + notes
+        self.assertNotIn("QuinnVale", text)
+        self.assertNotIn("deadbeef42", text)
+        self.assertFalse([s for s in strategies(doc) if s["by"] == "css"])
+        for v in leak_check.collect_from_journey(j):
+            self.assertNotIn(v, text)
+
+    def test_password_type_marks_secret(self):
+        acts = [{"eventType": "Web Set Value", "tagName": "INPUT", "id": "fldA", "value": "zz-1",
+                 "allPossibleXPaths": ["//input[@id='fldA' and @type='password']"]},
+                {"eventType": "Web Set Value", "tagName": "INPUT", "id": "fldB", "value": "zz-2",
+                 "cssSelector": "input[type=password]"},
+                {"eventType": "Web Set Value", "tagName": "INPUT", "id": "userPwd", "value": "zz-3"},
+                {"eventType": "Web Set Value", "tagName": "INPUT", "id": "fldC", "value": "zz-4",
+                 "cssSelector": "input[type=text]"}]
+        doc, _ = j2s.build_stepdoc_from_journeys([("p.json", {"URL": "", "actions": acts})], "Demo")
+        ps = {p["name"]: (p["type"], p["secret"]) for p in doc["process"]["parameters"]}
+        self.assertEqual(ps["fld_a"], ("credential", True))
+        self.assertEqual(ps["fld_b"], ("credential", True))
+        self.assertEqual(ps["user_pwd"], ("credential", True))
+        self.assertEqual(ps["fld_c"], ("string", False))
+
+    def test_tag_and_event_validated(self):
+        a = {"eventType": "Web <b>Drag</b>", "tagName": "TD x<y", "absXPath": "html/body/td"}
+        doc, notes = j2s.build_stepdoc_from_journeys([("t.json", {"URL": "", "actions": [a]})], "Demo")
+        loc = next(iter(doc["locators"].values()))
+        self.assertEqual(loc["description"], "el element")
+        self.assertEqual(doc["modules"][0]["steps"][1]["description"], "unmapped eventType (not a plain name)")
+        self.assertNotIn("<", json.dumps(doc))
+
+
 class UrlTests(unittest.TestCase):
     def test_safelinks_unwrapped(self):
         wrapped = ("https://nam12.safelinks.protection.outlook.com/?url=https%3A%2F%2Fportal.example.test%2Fapp"
@@ -288,6 +374,8 @@ class UrlTests(unittest.TestCase):
         self.assertEqual(j2s.sanitize_url(wrapped), "https://portal.example.test/app/{id}/page")
         self.assertEqual(j2s.sanitize_url("https://Portal.Example.test/a/b?x=1#y"), "https://portal.example.test/a/b")
         self.assertEqual(j2s.sanitize_url("http://[bad/x?k=v"), "")
+        self.assertEqual(j2s.sanitize_url("https://h.example.test/a;jsessionid=AB12CD/b;v=Jane"),
+                         "https://h.example.test/a/b")  # M5: matrix parameters stripped
 
     def test_url_that_is_a_recorded_value_reduced(self):
         # a Safe Links `url` value is itself recorded data: the notes never repeat it whole
@@ -308,6 +396,7 @@ class OverlapTests(unittest.TestCase):
         self.assertEqual([s["action"] for s in m["steps"]], ["call", "click", "get_value"])
         self.assertEqual(doc["flow"], ["MOD_journey_login_then_read"])
         self.assertIn("replaced by call MOD_journey_login", notes)
+        self.assertEqual(near_qs(doc), [])  # I1: containment already resolved by the call
         # the replaced run's own parameters are gone
         names = [p["name"] for p in doc["process"]["parameters"]]
         self.assertEqual(len(names), len(set(names)))
@@ -425,6 +514,19 @@ class ManifestTests(Tmp):
         self.assertFalse(os.path.exists(self.p("o.json")))
 
 
+    def test_manifest_duplicate_file_names_refused(self):
+        for d in ("a", "b"):
+            os.makedirs(self.p(d))
+            shutil.copy(fx("journey_login.json"), self.p(d, "journey_login.json"))
+        with open(self.p("a", "journeys.json"), "w", encoding="utf-8") as f:
+            json.dump({"order": [{"file": "journey_login.json"}]}, f)
+        code, out = self.cli(self.p("a", "journey_login.json"), self.p("b", "journey_login.json"), "--project", "D",
+                             "--out", self.p("o.json"), "--notes", self.p("n.md"))
+        self.assertEqual(code, 1)
+        self.assertTrue(out.startswith("J1 error"), out)
+        self.assertFalse(os.path.exists(self.p("o.json")))
+
+
 class CliTests(Tmp):
     def test_bom_and_size(self):
         doc, _ = build("journey_bom.json")
@@ -480,6 +582,35 @@ class CliTests(Tmp):
         self.assertEqual(errors(merged), [])
         ids = [q["id"] for q in merged["open_questions"]]
         self.assertEqual(len(ids), len(set(ids)))
+
+    def test_merge_guards(self):
+        out = self.p("02-Design", "step-document.json")
+        os.makedirs(os.path.dirname(out))
+        args = (fx("journey_login.json"), "--project", "Demo", "--out", out, "--notes", self.p("n.md"))
+        with open(out, "w", encoding="utf-8") as f:
+            f.write("[1, 2]")
+        code, msg = self.cli(*args, "--merge")
+        self.assertEqual(code, 1)
+        self.assertIn("J1 error", msg)
+        with open(out, "w", encoding="utf-8") as f:
+            f.write("{not json")
+        self.assertEqual(self.cli(*args, "--force")[0], 1)  # --force never overwrites an unreadable output
+        with open(out, "w", encoding="utf-8") as f:
+            json.dump({"schema": "af-stepdoc/1", "meta": {"status": "reviewed"}}, f)
+        code, msg = self.cli(*args, "--merge")  # M8: reviewed + --merge without --force
+        self.assertEqual(code, 1)
+        self.assertIn("reviewed", msg)
+
+    def test_merged_output_leak_scan(self):
+        root = self.p("[proj]")
+        out = os.path.join(root, "02-Design", "step-document.json")
+        notes = os.path.join(root, "02-Design", "intake-notes.md")
+        base = ("--project", "Demo", "--out", out, "--notes", notes)
+        self.assertEqual(self.cli(fx("journey_login.json"), *base)[0], 0)
+        self.assertEqual(self.cli(fx("journey_read_values.json"), fx("journey_otp_iframe.json"), *base,
+                                  "--merge")[0], 0)
+        self.assertEqual(validate_contract.main([out]), 0)
+        self.assertEqual(leak_check.check(root, FIX), [])
 
     def test_bracket_path_and_leak_check(self):
         root = self.p("[proj]")

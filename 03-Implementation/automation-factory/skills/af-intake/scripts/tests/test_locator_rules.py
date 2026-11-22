@@ -1,0 +1,52 @@
+"""The shared locator rules (journey intake now, HTML intake next), imported directly."""
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+import locator_rules as lr  # noqa: E402
+
+
+class LocatorRulesTests(unittest.TestCase):
+    def test_taint_folded_and_exact(self):
+        t = lr.Taint({"Logout", "abc"})  # shorter than leak_check.MIN_LEN is ignored
+        self.assertTrue(t.hit("btn_logout_x"))
+        self.assertFalse(t.hit("btn_logout_x", exact=True))
+        self.assertTrue(t.hit("Logout_flow", exact=True))
+        self.assertFalse(t.hit("xabcx"))
+
+    def test_parameterize_text(self):
+        used = set()
+        s, n = lr.parameterize_text({"by": "xpath", "value": "//td[text()='Ann Bell']"}, "td", used, {}, "cell_text")
+        self.assertEqual((s["value"], n), ("//td[text()='${cell_text}']", "cell_text"))
+        self.assertIn("cell_text", used)
+        self.assertEqual(lr.parameterize_text({"by": "id", "value": "x"}, "td", set()), ({"by": "id", "value": "x"},
+                                                                                         None))
+
+    def test_css_ok(self):
+        self.assertTrue(lr.css_ok("input[name='q'][aria-required=true]", "input"))
+        self.assertFalse(lr.css_ok("input[aria-label='Jane Roe']", "input"))  # text-like
+        self.assertFalse(lr.css_ok("td:nth-of-type(2)", "td"))
+        self.assertFalse(lr.css_ok("td.row-Kim", "td", lr.Taint({"row-Kim"})))
+        self.assertFalse(lr.css_ok("td#grid_88213", "td"))
+
+    def test_rank_and_frames(self):
+        st, inputs = lr.rank_strategies({"tagName": "TD", "id": "c1", "absXPath": "html/body/td",
+                                         "allPossibleXPaths": ["//td[text()='Ann Bell']"]}, set())
+        self.assertEqual([s["by"] for s in st], ["id", "xpath", "xpath"])
+        self.assertEqual(st[-1]["value"], "/html/body/td")
+        self.assertEqual(inputs, ["row_key"])
+        self.assertEqual(lr.frame_chain({"iframeXPath": "//iframe[@id='a'],//iframe[@id='b']"}),
+                         ([{"by": "xpath", "value": "//iframe[@id='a']"},
+                           {"by": "xpath", "value": "//iframe[@id='b']"}], None))
+        self.assertEqual(lr.frames_of({"iframeIndices": [0, 2]}), [{"by": "index", "value": 0},
+                                                                    {"by": "index", "value": 2}])
+
+    def test_sanitize_url(self):
+        self.assertEqual(lr.sanitize_url("https://h.example.test/p/48213;s=1/v?q=1#f"),
+                         "https://h.example.test/p/{id}/v")
+
+
+if __name__ == "__main__":
+    unittest.main()
