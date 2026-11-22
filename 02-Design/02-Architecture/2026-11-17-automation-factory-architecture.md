@@ -607,7 +607,8 @@ against the real system (owner's action, UAT first).
   query and fragment parameter values (decoded **and** raw as written; a Safe Links `url` parameter is unwrapped and
   its own query values collected too) and dynamic URL path / route-fragment segments; HTML `value` attributes, text
   nodes `classify_text` replaces (also whitespace-collapsed), `title`/`aria-label`/`alt`/`placeholder` attribute text
-  the text rule replaces, `href`/`src` query values, and dynamic `id`/`class`-token/`data-*` values. It keeps those
+  the text rule replaces, `href`/`src` query values, dynamic `id`/`class`-token/test-hook values, every other
+  `data-*` value, and every attribute value `afcore.attr_literal_kind` calls "data". It keeps those
   with ≥ 4 chars and fails if any appears in any other workspace file, also in JSON-escaped (ASCII and non-ASCII),
   HTML/XML-escaped or URL-encoded (`quote` and `quote_plus`) form.
 - **No silent pass.** A missing raw folder, a `--raw` that is not a folder or is the project root or one of its
