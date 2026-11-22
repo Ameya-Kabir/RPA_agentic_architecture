@@ -590,7 +590,9 @@ against the real system (owner's action, UAT first).
 - `leak_check.py <project_root>` collects the recorded data from `01-Resources/raw/` (or `--raw`): journey `value`s;
   text and text-like attribute literals (`text()`, `contains`, `@title`, `@aria-label`, `@alt`, `@placeholder`) from
   every XPath in `allPossibleXPaths`/`xPath`/`iframeXPath` that `classify_text` would replace; every `@value`
-  literal; `linkText` visible text that `classify_text("a", …)` replaces (all of it); dynamic attribute values and
+  literal; the same attribute literals in `cssSelector` (`[attr='…']`, by the same rules), plus any CSS attribute
+  literal whose attribute is not a stable locator attribute (`id, name, type, placeholder, title, aria-*`) and CSS
+  class tokens that are dynamic; `linkText` visible text that `classify_text("a", …)` replaces (all of it); dynamic attribute values and
   dynamic whitespace-separated tokens of `id`/`name`/`className`; `stepName`s that `safe_step_name` rejects; URL
   query and fragment parameter values (decoded **and** raw as written; a Safe Links `url` parameter is unwrapped and
   its own query values collected too) and dynamic URL path / route-fragment segments; HTML `value` attributes, text
