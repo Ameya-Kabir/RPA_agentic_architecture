@@ -1,0 +1,88 @@
+{
+  "schema": "af-stepdoc/1",
+  "meta": {
+    "project": "Demo_Clinic_Intake",
+    "status": "draft",
+    "sources": [{"kind": "journey", "file": "01-Resources/sanitized/Inbox.json"}]
+  },
+  "process": {
+    "name": "Demo_Clinic_Intake",
+    "purpose": "Sign in to the clinic portal and capture the patient name of every in-basket row",
+    "trigger": "schedule",
+    "parameters": [
+      {"name": "portal_url", "type": "string", "required": true, "secret": false, "description": "Login page"},
+      {"name": "portal_credentials", "type": "credential", "required": true, "secret": true, "description": "Portal user"}
+    ],
+    "outputs": [{"name": "patient_name", "type": "string", "description": "Patient name of one in-basket row"}]
+  },
+  "locators": {
+    "LOC_user_id": {
+      "description": "User ID field",
+      "frames": [],
+      "strategies": [{"by": "id", "value": "Account_ID"},
+                     {"by": "xpath", "value": "//form[@name='loginForm']//input[@name='Account_ID']"}],
+      "source": "journey:Inbox.json#0"
+    },
+    "LOC_password": {
+      "description": "Password field",
+      "frames": [],
+      "strategies": [{"by": "id", "value": "Password"},
+                     {"by": "xpath", "value": "//form[@name='loginForm']//input[@name='Password']"}],
+      "source": "journey:Inbox.json#1"
+    },
+    "LOC_log_in": {
+      "description": "Log In button",
+      "frames": [],
+      "strategies": [{"by": "id", "value": "btnLogIn"},
+                     {"by": "xpath", "value": "//button[text()='Log In']"}],
+      "source": "journey:Inbox.json#2"
+    },
+    "LOC_inbox_rows": {
+      "description": "In-basket rows",
+      "frames": [{"by": "index", "value": "0"}],
+      "strategies": [{"by": "css", "value": "table#ib_table tr.ib-row"},
+                     {"by": "xpath", "value": "//table[@id='ib_table']//tr[contains(@class,'ib-row')]"}],
+      "source": "journey:Inbox.json#3"
+    },
+    "LOC_inbox_empty": {
+      "description": "Empty in-basket banner (assumed, ASM-002)",
+      "frames": [{"by": "index", "value": "0"}],
+      "strategies": [{"by": "css", "value": "div.ib-empty"}],
+      "source": "assumption:ASM-002"
+    },
+    "LOC_row_patient_name": {
+      "description": "Patient name cell of the current row",
+      "frames": [{"by": "index", "value": "0"}],
+      "strategies": [{"by": "css", "value": "td.patient-name"}],
+      "source": "journey:Inbox.json#3"
+    }
+  },
+  "modules": [
+    {"id": "MOD_login", "name": "Login", "role": "portal", "description": "Sign in to the portal",
+     "inputs": ["portal_url", "portal_credentials"], "outputs": [], "on_error": "abort",
+     "steps": [
+       {"id": "MOD_login.S010", "action": "navigate", "value": "${portal_url}", "reqs": ["REQ-001"]},
+       {"id": "MOD_login.S020", "action": "set_value", "locator": "LOC_user_id",
+        "value": "${portal_credentials.username}", "reqs": ["REQ-001"]},
+       {"id": "MOD_login.S030", "action": "set_value", "locator": "LOC_password",
+        "value": "${portal_credentials.password}", "reqs": ["REQ-001"]},
+       {"id": "MOD_login.S040", "action": "click", "locator": "LOC_log_in", "reqs": ["REQ-001"]}
+     ]},
+    {"id": "MOD_inbox", "name": "In-basket", "role": "portal", "description": "Stop when empty, else read every row",
+     "inputs": [], "outputs": [], "on_error": "abort",
+     "steps": [
+       {"id": "MOD_inbox.S010", "action": "decision", "condition": "present:LOC_inbox_empty",
+        "branches": [{"when": "true", "goto": "end"}, {"when": "false", "goto": "next"}], "reqs": ["REQ-003"]},
+       {"id": "MOD_inbox.S020", "action": "loop", "over": "rows:LOC_inbox_rows",
+        "body": "MOD_referral_row", "max": 50, "reqs": ["REQ-002"]}
+     ]},
+    {"id": "MOD_referral_row", "name": "Referral row", "role": "portal", "description": "Capture one row",
+     "inputs": [], "outputs": ["patient_name"], "on_error": "abort",
+     "steps": [
+       {"id": "MOD_referral_row.S010", "action": "get_value", "locator": "LOC_row_patient_name",
+        "output": "patient_name", "reqs": ["REQ-002"]}
+     ]}
+  ],
+  "flow": ["MOD_login", "MOD_inbox", "MOD_referral_row"],
+  "open_questions": [{"id": "Q-001", "text": "Does the portal show an empty-state banner, or just an empty table?", "blocking": false}]
+}

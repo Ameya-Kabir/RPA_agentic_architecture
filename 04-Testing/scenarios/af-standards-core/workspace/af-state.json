@@ -1,0 +1,19 @@
+{
+  "schema": "af-state/1",
+  "project": "Demo_Clinic_Intake",
+  "input_modes": ["journey"],
+  "target": null,
+  "phase": "requirements",
+  "gates": {
+    "requirements": {"status": "pending", "mode": "human"},
+    "design": {"status": "pending", "mode": "human"}
+  },
+  "iteration": 0,
+  "max_iterations": 3,
+  "kb": {"domain_skills": [], "local": "02-Design/kb"},
+  "history": [
+    {"at": "2026-11-20T09:00:00Z", "phase": "intake", "event": "started"},
+    {"at": "2026-11-20T09:20:00Z", "phase": "intake", "event": "step document drafted from 1 journey"},
+    {"at": "2026-11-20T09:25:00Z", "phase": "requirements", "event": "advanced"}
+  ]
+}
