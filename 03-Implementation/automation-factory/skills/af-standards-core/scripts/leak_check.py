@@ -6,9 +6,11 @@ Usage: python -I -B leak_check.py <project_root> [--raw <dir>]
 Collects recorded values (spec section 12) from raw inputs (default <root>/01-Resources/raw):
 - journeys: `value`s; text and text-like attribute literals (text(), contains, @title, @aria-label, @alt,
   @placeholder) in xPath/allPossibleXPaths/iframeXPath that classify_text replaces; every @value literal; other
-  dynamic attribute literals; `linkText` visible text that classify_text("a", ...) replaces; dynamic
-  id/name/className values and tokens; stepNames that safe_step_name rejects; URL query/fragment values (decoded
-  and raw, Safe Links unwrapped) and dynamic path / route-fragment segments;
+  dynamic attribute literals; the same literals in cssSelector, plus any CSS literal of a non-stable attribute
+  (not id, name, type, placeholder, title, aria-*) and dynamic CSS class/id tokens; `linkText` visible text that
+  classify_text("a", ...) replaces; dynamic id/name/className values and tokens; stepNames that safe_step_name
+  rejects; URL query/fragment values (decoded and raw, Safe Links unwrapped) and dynamic path / route-fragment
+  segments;
 - HTML: `value` attributes, replaced text nodes (also whitespace-collapsed), replaced title/aria-label/alt/
   placeholder text, href/src URL values, dynamic id / class tokens / data-* values.
 Values shorter than 4 chars and true/false/null/none are ignored. Then every text file of the project (outside
@@ -46,7 +48,12 @@ _XPATH_LIST_FIELDS = ("allPossibleXPaths",)
 _URL_FIELDS = ("URL",)
 _TEXT_ATTRS = frozenset(("title", "aria-label", "alt", "placeholder"))
 _URL_ATTRS = frozenset(("href", "src"))
-_SAFELINKS_HOST = "safelinks.protection.outlook.com"
+SAFELINKS_HOST = "safelinks.protection.outlook.com"
+_SAFELINKS_HOST = SAFELINKS_HOST
+_CSS_STABLE_ATTRS = frozenset(("id", "name", "type", "placeholder", "title"))  # and aria-*
+_CSS_ATTR_RE = re.compile(r"""\[\s*([\w:-]+)\s*(?:[~|^$*]?=\s*(?:'([^']*)'|"([^"]*)"|([^\]\s'"]+)))?\s*[iIsS]?\s*\]""")
+_CSS_OPEN_RE = re.compile(r"\[[^\]]*$")
+_CSS_TOKEN_RE = re.compile(r"[.#](-?[_A-Za-z0-9][\w-]*)")
 _MAX_UNWRAP = 3
 _VOID = frozenset(("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
                    "param", "source", "track", "wbr"))
@@ -135,6 +142,51 @@ def _collect_xpath(out, xpath, default_tag):
                 _add(out, lit)
         elif afcore.is_dynamic_id(lit):
             _add(out, lit)
+
+
+# ---------------------------------------------------------------- CSS literals
+
+def css_literals(css, default_tag):
+    """Yield (attr, tag, literal or None) for each `[attr op literal]` of a CSS selector.
+
+    tag is the element name of the compound selector holding the bracket; none falls back to `default_tag`.
+    """
+    for m in _CSS_ATTR_RE.finditer(css):
+        seg = re.split(r"[\s>+~,(]", css[:m.start()])[-1]
+        t = re.match(r"[A-Za-z][\w-]*", seg)
+        lit = next((g for g in m.groups()[1:] if g is not None), None)
+        yield m.group(1).lower(), (t.group(0).lower() if t else default_tag), lit
+
+
+def css_tokens(css):
+    """Class and id tokens of a CSS selector, outside attribute brackets and quotes."""
+    bare = re.sub(r"'[^']*'|\"[^\"]*\"", "", _CSS_ATTR_RE.sub(" ", css))
+    return _CSS_TOKEN_RE.findall(bare)
+
+
+def css_attr_is_stable(attr):
+    """Stable locator attributes of a CSS selector (spec 12): id, name, type, placeholder, title, aria-*."""
+    return attr in _CSS_STABLE_ATTRS or attr.startswith("aria-")
+
+
+def _collect_css(out, css, default_tag):
+    """Attribute literals by the XPath rules, any literal of a non-stable attribute, dynamic class/id tokens;
+    the tail of an unterminated bracket is collected as a whole (fail closed)."""
+    if not isinstance(css, str):
+        return
+    for attr, tag, lit in css_literals(css, default_tag):
+        if lit is None:
+            continue
+        if attr == "value" or not css_attr_is_stable(attr) or afcore.is_dynamic_id(lit):
+            _add(out, lit)
+        elif attr in _TEXT_ATTRS and afcore.classify_text(tag, lit) == "replace":
+            _add(out, lit)
+    for tok in css_tokens(css):
+        if afcore.is_dynamic_id(tok):
+            _add(out, tok)
+    m = _CSS_OPEN_RE.search(css)
+    if m:
+        _add(out, m.group(0)[1:].split("=", 1)[-1].strip().strip("'\""))
 
 
 # ---------------------------------------------------------------- URLs
@@ -226,9 +278,13 @@ def _parse_html(text):
     return p
 
 
-def _visible_text(markup):
+def visible_text(markup):
+    """Visible text of (HTML-escaped) markup, whitespace collapsed: what a recorder linkText shows."""
     p = _parse_html(htmlmod.unescape(markup))
     return " ".join(" ".join(t for _, t in p.texts).split())
+
+
+_visible_text = visible_text
 
 
 # ---------------------------------------------------------------- collectors
@@ -253,6 +309,7 @@ def collect_from_journey(journey):
         default_tag = tag_name.lower() if isinstance(tag_name, str) and tag_name.strip() else "*"
         for f in _XPATH_FIELDS:
             _collect_xpath(out, ev.get(f), default_tag)
+        _collect_css(out, ev.get("cssSelector"), default_tag)
         for f in _XPATH_LIST_FIELDS:
             xs = ev.get(f)
             if isinstance(xs, list):

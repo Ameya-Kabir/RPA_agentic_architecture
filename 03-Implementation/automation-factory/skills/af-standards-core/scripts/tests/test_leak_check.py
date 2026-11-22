@@ -121,6 +121,23 @@ class CollectJourneyTests(unittest.TestCase):
         self.assertEqual(leak_check.collect_from_html("<table><tr><td><a href='/p'>Jane Roe</a></td></tr></table>"),
                          {"Jane Roe"})
 
+    def test_css_selector_literals_collected(self):
+        got = leak_check.collect_from_journey(journey(
+            event(tagName="TD", cssSelector="td[abbr='Quinn Vale']"),
+            event(cssSelector="div[data-name='Rowan Pike'] > span.cell"),
+            event(cssSelector="input[value='abcd-x']"),
+            event(cssSelector="span[title='Jane Roe']"),           # text attribute on a non-keep tag
+            event(cssSelector="th[title='Results']"),              # kept by the text rule
+            event(cssSelector="input[name='Account_ID'][type=text]"),  # stable locator attributes
+            event(cssSelector="input[aria-describedby='hint_88213']"),  # stable attribute, dynamic value
+            event(cssSelector="td.patient-row.deadbeef42 #grid_77231"),
+            event(cssSelector="td[abbr='Kim Lee")))                # unterminated: collected anyway
+        self.assertEqual(got, {"Quinn Vale", "Rowan Pike", "abcd-x", "Jane Roe", "hint_88213", "deadbeef42",
+                               "grid_77231", "Kim Lee"})
+        self.assertEqual(list(leak_check.css_literals("form#f input[name=q][type='text']", "input")),
+                         [("name", "input", "q"), ("type", "input", "text")])
+        self.assertEqual(leak_check.css_tokens("td.a.b-c[title='x.y'] #main"), ["a", "b-c", "main"])
+
     def test_iframe_xpath_literals_collected(self):
         got = leak_check.collect_from_journey(journey(
             event(iframeXPath="//iframe[@id='frame_77812']"),
