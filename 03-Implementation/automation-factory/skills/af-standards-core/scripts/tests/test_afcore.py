@@ -130,6 +130,32 @@ class AfcoreTests(unittest.TestCase):
             self.assertEqual(afcore.report([F("V12", "warn", "p", "m"), F("V2", "error", "p", "m")]), 1)
         self.assertIn("V12 warn p: m", buf.getvalue())
 
+    def test_attr_literal_kind(self):
+        k = afcore.attr_literal_kind
+        # role: only WAI-ARIA tokens (case-insensitive, every whitespace-separated token)
+        self.assertEqual(k("role", "button", "div"), "keep")
+        self.assertEqual(k("role", "GridCell", "td"), "keep")
+        self.assertEqual(k("role", "row presentation", "tr"), "keep")
+        self.assertEqual(k("role", "Jane Roe", "td"), "data")
+        self.assertEqual(k("role", "button Jane", "div"), "data")
+        self.assertEqual(k("role", "cell_48213", "td"), "data")
+        self.assertIn("treeitem", afcore.ARIA_ROLES)
+        self.assertIn("checkbox", afcore.ARIA_ROLES)
+        # for: an element id (no whitespace, not dynamic)
+        self.assertEqual(k("for", "chkRemember", "label"), "keep")
+        self.assertEqual(k("for", "Jane Roe", "label"), "data")
+        self.assertEqual(k("for", "mrn44102", "label"), "data")
+        # text-like attributes follow the text rule with the tag
+        for attr in ("aria-valuetext", "aria-description", "aria-placeholder", "aria-roledescription", "title"):
+            self.assertIn(attr, afcore.TEXT_ATTRS)
+            self.assertEqual(k(attr, "Jane Roe", "div"), "data", attr)
+            self.assertEqual(k(attr, "Results", "h2"), "keep", attr)
+        # @value always data; other attributes only when dynamic
+        self.assertEqual(k("value", "Search", "input"), "data")
+        self.assertEqual(k("id", "Account_ID", "input"), "keep")
+        self.assertEqual(k("id", "row_48213", "td"), "data")
+        self.assertEqual(k("ROLE", "Button", "div"), "keep")
+
     def test_param_re(self):
         self.assertEqual(afcore.PARAM_RE.findall("a ${x_1.user} ${y}"), ["x_1", "y"])
 

@@ -146,6 +146,21 @@ class CollectJourneyTests(unittest.TestCase):
             event(cssSelector="div[role='row_88213']")))  # still collected when dynamic
         self.assertEqual(got, {"row_88213"})
 
+    def test_role_for_and_descriptive_aria_are_data_unless_stable(self):
+        got = leak_check.collect_from_journey(journey(
+            event(tagName="TD", cssSelector="td[role='Jane Roe']"),
+            event(tagName="LABEL", cssSelector="label[for='Kim Lee']"),
+            event(tagName="DIV", cssSelector="div[aria-valuetext='Rowan Pike']"),
+            event(tagName="DIV", cssSelector="div[aria-description='Ann Bell Chart']"),
+            event(tagName="TD", allPossibleXPaths=["//td[@role='Quinn Vale']", "//td[@role='gridcell']"]),
+            event(tagName="LABEL", xPath="//label[@for='Mia Sol']"),
+            event(tagName="DIV", allPossibleXPaths=["//div[@aria-valuetext='Ivy Moss']",
+                                                   "//div[@aria-roledescription='Eli Park slide']",
+                                                   "//div[@aria-placeholder='Zoe Hart']"]),
+            event(tagName="LABEL", allPossibleXPaths=["//label[@for='chkRemember']", "//div[@role='row button']"])))
+        self.assertEqual(got, {"Jane Roe", "Kim Lee", "Rowan Pike", "Ann Bell Chart", "Quinn Vale", "Mia Sol",
+                               "Ivy Moss", "Eli Park slide", "Zoe Hart"})
+
     def test_css_quoted_and_pseudo_arguments_collected(self):
         got = leak_check.collect_from_journey(journey(
             event(tagName="TD", cssSelector="td:has-text('Quinn Vale')"),

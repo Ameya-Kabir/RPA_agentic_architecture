@@ -9,9 +9,9 @@ Collects recorded values (spec section 12) from raw inputs (default <root>/01-Re
   dynamic attribute literals; the same literals in cssSelector, plus any CSS literal of a non-stable attribute
   (not id, name, type, placeholder, title, for, role, aria-*), dynamic CSS class/id tokens, and quoted strings and
   pseudo-class arguments outside brackets that classify_text replaces; `linkText` visible text (unescaped until
-  stable) that classify_text("a", ...) replaces; dynamic id/name/className values and tokens; stepNames that safe_step_name
-  rejects; URL query/fragment values (decoded and raw, Safe Links unwrapped) and dynamic path / route-fragment
-  segments;
+  stable) that classify_text("a", ...) replaces; dynamic id/name/className values and tokens; stepNames that
+  safe_step_name rejects; URL query/fragment values (decoded and raw, Safe Links unwrapped) and dynamic path /
+  route-fragment segments. Attribute literals use afcore.attr_literal_kind (@role, @for, text-like aria-*);
 - HTML: `value` attributes, replaced text nodes (also whitespace-collapsed), replaced title/aria-label/alt/
   placeholder text, href/src URL values, dynamic id / class tokens / data-* values.
 Values shorter than 4 chars and true/false/null/none are ignored. Then every text file of the project (outside
@@ -48,7 +48,7 @@ _ATTR_FIELDS = ("id", "name", "className")
 _XPATH_FIELDS = ("xPath", "iframeXPath")
 _XPATH_LIST_FIELDS = ("allPossibleXPaths",)
 _URL_FIELDS = ("URL",)
-_TEXT_ATTRS = frozenset(("title", "aria-label", "alt", "placeholder"))
+_TEXT_ATTRS = afcore.TEXT_ATTRS
 _URL_ATTRS = frozenset(("href", "src"))
 SAFELINKS_HOST = "safelinks.protection.outlook.com"
 _SAFELINKS_HOST = SAFELINKS_HOST
@@ -104,9 +104,19 @@ def _add_dynamic(out, value, whole=True):
 def xpath_literals(xpath, default_tag):
     """Yield (kind, tag, literal) for each quoted literal inside a predicate of `xpath`.
 
-    kind: "text" for text()/./normalize-space literals and text-like attributes (@title, @aria-label, @alt,
-    @placeholder); "value" for @value; "attr" for other attribute literals.
+    kind: "text" for text()/./normalize-space literals and text-like attributes (afcore.TEXT_ATTRS); "value" for
+    @value; "attr" for other attribute literals.
     tag is the step name owning the innermost predicate; '*' or none falls back to `default_tag`.
+    """
+    for attr, tag, lit in xpath_attr_literals(xpath, default_tag):
+        kind = "text" if attr is None or attr in _TEXT_ATTRS else ("value" if attr == "value" else "attr")
+        yield kind, tag, lit
+
+
+def xpath_attr_literals(xpath, default_tag):
+    """Yield (attribute or None, tag, literal) for each quoted literal inside a predicate of `xpath`.
+
+    The attribute is the one compared with the literal (lower case), None for text()/./normalize-space literals.
     """
     stack, i, n = [], 0, len(xpath)
     while i < n:
@@ -117,14 +127,7 @@ def xpath_literals(xpath, default_tag):
                 end = n
             if stack:
                 m = _ATTR_BEFORE_RE.search(xpath, 0, i)
-                attr = m.group(1).lower() if m else None
-                if attr is None or attr in _TEXT_ATTRS:
-                    kind = "text"
-                elif attr == "value":
-                    kind = "value"
-                else:
-                    kind = "attr"
-                yield kind, stack[-1], xpath[i + 1:end]
+                yield (m.group(1).lower() if m else None), stack[-1], xpath[i + 1:end]
             i = end + 1
             continue
         if c == "[":
@@ -139,13 +142,11 @@ def xpath_literals(xpath, default_tag):
 def _collect_xpath(out, xpath, default_tag):
     if not isinstance(xpath, str):
         return
-    for kind, tag, lit in xpath_literals(xpath, default_tag):
-        if kind == "value":
-            _add(out, lit)
-        elif kind == "text":
+    for attr, tag, lit in xpath_attr_literals(xpath, default_tag):
+        if attr is None:
             if afcore.classify_text(tag, lit) == "replace":
                 _add(out, lit)
-        elif afcore.is_dynamic_id(lit):
+        elif afcore.attr_literal_kind(attr, lit, tag) == "data":
             _add(out, lit)
 
 
@@ -215,9 +216,7 @@ def _collect_css(out, css, default_tag):
     for attr, tag, lit in css_literals(css, default_tag):
         if lit is None:
             continue
-        if attr == "value" or not css_attr_is_stable(attr) or afcore.is_dynamic_id(lit):
-            _add(out, lit)
-        elif attr in _TEXT_ATTRS and afcore.classify_text(tag, lit) == "replace":
+        if not css_attr_is_stable(attr) or afcore.attr_literal_kind(attr, lit, tag) == "data":
             _add(out, lit)
     for tok in css_tokens(css):
         if afcore.is_dynamic_id(tok):

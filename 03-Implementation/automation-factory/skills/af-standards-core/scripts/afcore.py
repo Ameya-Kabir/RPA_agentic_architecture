@@ -124,6 +124,40 @@ def is_valid_owner_literal(value):
     return bool(v) and len(v) <= 40 and not any(c.isdigit() for c in v) and "@" not in v         and not is_dynamic_id(v)
 
 
+# Attribute literals (spec 12, ruling 2026-11-22): one predicate for the gate and the converters.
+TEXT_ATTRS = frozenset(("title", "alt", "placeholder", "aria-label", "aria-valuetext", "aria-description",
+                        "aria-placeholder", "aria-roledescription"))
+# WAI-ARIA 1.2 non-abstract roles.
+ARIA_ROLES = frozenset((
+    "alert alertdialog application article banner blockquote button caption cell checkbox code columnheader "
+    "combobox complementary contentinfo definition deletion dialog directory document emphasis feed figure form "
+    "generic grid gridcell group heading img insertion link list listbox listitem log main marquee math menu "
+    "menubar menuitem menuitemcheckbox menuitemradio meter navigation none note option paragraph presentation "
+    "progressbar radio radiogroup region row rowgroup rowheader scrollbar search searchbox separator slider "
+    "spinbutton status strong subscript superscript switch tab table tablist tabpanel term textbox time timer "
+    "toolbar tooltip tree treegrid treeitem").split())
+
+
+def attr_literal_kind(attr, value, tag):
+    """'keep' when an attribute literal may stay in a locator, 'data' when it is recorded data.
+
+    @value is always data; any dynamic value is data; text-like attributes (TEXT_ATTRS) follow classify_text with
+    `tag`; @role is kept only when every whitespace-separated token is an ARIA_ROLES token (case-insensitive);
+    @for only when it looks like an element id (no whitespace). Other attributes: data only when dynamic.
+    """
+    a, v = (attr or "").lower(), value if isinstance(value, str) else ""
+    if a == "value" or is_dynamic_id(v):
+        return "data"
+    if a in TEXT_ATTRS:
+        return "keep" if classify_text(tag, v) == "keep" else "data"
+    if a == "role":
+        toks = v.split()
+        return "keep" if toks and all(t.lower() in ARIA_ROLES for t in toks) else "data"
+    if a == "for":
+        return "keep" if v.strip() and not any(c.isspace() for c in v) else "data"
+    return "keep"
+
+
 def safe_step_name(step_name, tag_name):
     """The recorder's stepName when it can be trusted as a name, else None.
 
