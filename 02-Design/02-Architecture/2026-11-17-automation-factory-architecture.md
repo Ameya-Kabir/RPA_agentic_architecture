@@ -162,10 +162,10 @@ carry no page-boundary events.
    `Sort` / `Sort_NEW`. Intake raises a `Q-` asking which one is current, and does not guess. Asking costs the
    owner one answer; a wrong guess costs a wrong bot. (Lowered from 80 % on 2026-11-22: real recordings of the same
    screen compared at 0.44–0.67.)
-6. **Parameters per recorded value.** Within a module, every strategy that carried the same recorded literal shares
+5. **Parameters per recorded value.** Within a module, every strategy that carried the same recorded literal shares
    one parameter, named after its locator (`<locator>_text`, `_2` … on a clash). The literal-to-parameter mapping
    lives only in memory during conversion and is never written.
-5. Events with no `eventType` (value echoes) are dropped and counted in `intake-notes.md`.
+6. Events with no `eventType` (value echoes) are dropped and counted in `intake-notes.md`.
 
 ### 6.2 Why one intake skill, not three
 
