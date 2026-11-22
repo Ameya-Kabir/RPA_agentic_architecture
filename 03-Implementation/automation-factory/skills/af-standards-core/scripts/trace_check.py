@@ -3,7 +3,8 @@
 Usage: python -I -B trace_check.py <project_root>
 Codes (all errors): TR0 missing input, TR1 REQ without TC, TR2 REQ without step,
 TR3 approved TC without test, TR4 test method for an unknown TC, TR5 TC failing in the latest iteration.
-Exit 0 clean, 1 any error.
+TR6 (warn) TC still draft: not approved by the owner (a missing status counts as draft).
+Exit 0 clean, 1 any error, 2 warnings only.
 A tc-map.json in ANY iteration folder counts as coverage for the TCs it lists (AE mapping is cumulative).
 Input documents are validated with validate_contract first; an invalid one gives a single TR0 and is not traced.
 """
@@ -133,6 +134,9 @@ def trace(project_root):
         cid = c.get("id")
         if c.get("status") == "approved" and cid not in java and cid not in mapped:
             findings.append(_err("TR3", paths["test-cases.json"], "%s is approved but has no automated test" % cid))
+        if c.get("status") != "approved":
+            findings.append(Finding("TR6", "warn", paths["test-cases.json"],
+                                    "%s is still draft - the owner has not approved it" % cid))
 
     for tid in sorted(java):
         if tid not in tc_ids:

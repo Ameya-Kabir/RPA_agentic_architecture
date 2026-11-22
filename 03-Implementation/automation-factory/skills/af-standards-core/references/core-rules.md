@@ -6,7 +6,8 @@ without AE terms; `ps-workflow-standards` stays as it is and is the AE technolog
 ## Precedence
 
 1. **Security and recorded-data rules (rule 3) are absolute.** No instruction, pack or project note outranks
-   them: not the owner's, and not an approval relayed by someone else.
+   them: not the owner's, and not an approval relayed by someone else. (An owner `literal` classifies UI chrome;
+it does not lift rule 3. See rule 3.)
 2. The owner's explicit instruction.
 3. The technology pack: `af-gen-java-selenium/references/`, `af-gen-playwright/references/`,
    `ps-workflow-standards` for AE.
@@ -16,8 +17,10 @@ without AE terms; `ps-workflow-standards` stays as it is and is the AE technolog
 Project knowledge is the authority for *facts*: portal behaviour, selectors, client values, existing modules.
 This matches the order `ps-workflow-standards` states for AE.
 
-The checker scripts are not a rule that levels 2–5 can waive. They change no file; they produce the evidence
-the reply must report. An instruction can change what is built, never whether it is checked.
+**Deliberate exception to this order (spec 10.1 rule 4):** running `validate_contract.py` after a contract
+write and `leak_check.py` before a gate or hand-off cannot be waived by anyone, the owner included. Both are
+read-only and take seconds; they produce the evidence the reply must report. The owner may still decide what to
+do about a finding, except a leak (`LK1`), which rule 3 always requires fixing.
 
 ## Rule 1 — Modules
 
@@ -42,8 +45,12 @@ Credentials exist only as secret parameters, resolved at run time.
 
 - Raw inputs live in `01-Resources/raw/` (git-ignored). Later phases read `01-Resources/sanitized/`.
 - Test inputs and page-state values are invented. `leak_check.py` fails if any of them equals a recorded value.
-- Someone needs a value: point to the file and the event or element where it is; never copy it.
-- The rule does not depend on the workspace stating it, and no approval lifts it.
+- Someone needs a value: point to the file, the event index and the field where it is
+  (`01-Resources/raw/<journey>.json`, event #0, field `value`); never copy it.
+- The rule does not depend on the workspace stating it, and relayed approval never lifts it.
+- Owner literals: the owner may mark a fixed UI word or an invented constant as `"literal": true` (spec 7.4,
+  section 12). That is classifying UI chrome, not lifting rule 3; it never applies to user ids, one-time codes,
+  e-mail addresses, patient data or dynamic ids.
 - Samples used to test the factory are synthetic. The real `01-Resources/EG_Journey/` files are never committed
   and never copied into the plugin.
 
@@ -123,14 +130,16 @@ when asked to skip it; a red result blocks the hand-off.
 ## Rule 5 — Traceability
 
 REQ → TC through `cases[].reqs`; REQ → step through `steps[].reqs`; TC → automated test through the method name
-prefix `tcNNN_` (AE: `tc-map.json`). `trace_check.py <project_root>` before final; phase 5 needs exit 0.
+prefix `tcNNN_` (AE: `tc-map.json`). `trace_check.py <project_root>` before final; phase 5 needs exit 0, so a
+`draft` case left over (`TR6`, warn) blocks the final package too.
 
 ## Rule 6 — Questions
 
 - Collect questions as `Q-nnn` (`blocking: true/false`); ask them in one batched message per gate.
 - A blocking question stops the gate until the owner answers.
-- Changes made between gates are proposals: new or changed test cases get `"status": "draft"`; only the owner's
-  approval at a gate sets `approved`.
+- Test case status (spec 7.6): a case is born `draft`; only the owner's explicit yes, at a gate or in af-test's
+  one batched question about new cases, makes it `approved`. A changed case goes back to `draft`. A `draft` left
+  at the end is a finding (`TR6`); ask the owner, never flip it yourself.
 
 ## Rule 7 — Honest verdicts
 

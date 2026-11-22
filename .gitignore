@@ -7,6 +7,6 @@
 04-Testing/golden/run-*/
 .superpowers/
 # Synthetic scenario workspaces (invented values only) are committed.
-!04-Testing/scenarios/**/01-Resources/
-!04-Testing/scenarios/**/raw/
-!04-Testing/scenarios/**/raw/**
+!04-Testing/scenarios/*/workspace/01-Resources/
+!04-Testing/scenarios/*/workspace/01-Resources/raw/
+!04-Testing/scenarios/*/workspace/01-Resources/raw/**

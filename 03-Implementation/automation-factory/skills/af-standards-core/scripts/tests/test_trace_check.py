@@ -79,7 +79,24 @@ class TraceTests(unittest.TestCase):
         tc["cases"][1]["status"] = "draft"
         self.write("test-cases.json", json.dumps(tc))
         self.write(JAVA, self.read(JAVA).replace("tc002_readRows", "other"))
-        self.assertEqual(self.codes(), [])
+        # no TR3 for a draft; the draft itself is reported as TR6
+        self.assertEqual(self.codes(), ["TR6"])
+
+    def test_tr6_draft_case_warns(self):
+        tc = json.loads(self.read("test-cases.json"))
+        tc["cases"][0]["status"] = "draft"
+        del tc["cases"][1]["status"]  # no status at all counts as draft
+        self.write("test-cases.json", json.dumps(tc))
+        fs = [f for f in trace_check.trace(self.root) if f.code == "TR6"]
+        self.assertEqual(len(fs), 2)
+        self.assertEqual({f.severity for f in fs}, {"warn"})
+        self.assertIn("TC-001", fs[0].message)
+        self.assertIn("TC-002", fs[1].message)
+        self.assertEqual(trace_check.afcore.report(trace_check.trace(self.root)), 2)
+
+    def test_tr6_absent_when_all_approved(self):
+        self.assertNotIn("TR6", self.codes())
+        self.assertEqual(trace_check.afcore.report(trace_check.trace(self.root)), 0)
 
     def test_orphan_test_method(self):
         self.write(JAVA, self.read(JAVA).rstrip().rstrip("}") + "    void tc009_ghost() {}\n}\n")

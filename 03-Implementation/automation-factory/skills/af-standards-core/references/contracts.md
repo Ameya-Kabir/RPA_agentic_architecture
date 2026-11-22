@@ -129,7 +129,10 @@ Rows are parsed with `^\| (REQ|GAP|ASM|Q)-\d{3} \|`; ids are unique per prefix.
   regression`; `priority` ∈ `P1, P2, P3`; `origin` ∈ `requirements, test-iteration-<n>`.
 - `page_states` keys are defined `LOC_` ids; values `present | absent | rows:<n> | value:<invented> |
   error:<type>`, `<type>` ∈ `timeout, stale, not_clickable, session_expired`.
-- `status`: `draft` when added or changed outside a gate; `approved` only after the owner approves at a gate.
+- New cases default to `draft` (spec 7.6).
+- `status` ∈ `draft, approved`. A case is born `draft`; only the owner's explicit yes (at a gate, or in af-test's
+  one batched question about new cases) makes it `approved`. A `draft` case left at the end is a finding
+  (`trace_check.py` `TR6`, warn) and blocks the final package.
 - Inputs and values are invented; `leak_check.py` fails on any recorded value.
 
 ## Traceability and `results.json` (`af-results/1`)
@@ -185,9 +188,12 @@ Findings print as `<CODE> <severity> <path>: <message>`; exit 0 clean, 1 any err
 
 `LK0` unreadable input or file, `LK1` recorded value found (message names the file and `recorded value #k
 (length n)`, never the value), `LK2` nothing to check against (warn; error with `--raw`). Default raw folder:
-`<project_root>/01-Resources/raw`.
+`<project_root>/01-Resources/raw`. Exit 0 clean; 1 any error (`LK0`/`LK1`, or `LK2` with `--raw`); 2 warnings
+only (`LK2` by default).
 
 ### `trace_check.py <project_root>`
 
 `TR0` missing or invalid input, `TR1` REQ without TC, `TR2` REQ without step, `TR3` approved TC without test,
-`TR4` test method for an unknown TC, `TR5` TC failing in the latest iteration. Exit 0 clean, 1 gaps.
+`TR4` test method for an unknown TC, `TR5` TC failing in the latest iteration (all errors); `TR6` (warn, one
+per case) TC still `draft`, not approved by the owner (a missing `status` counts as draft). Exit 0 clean, 1 any
+error, 2 warnings only. The final phase needs exit 0.
