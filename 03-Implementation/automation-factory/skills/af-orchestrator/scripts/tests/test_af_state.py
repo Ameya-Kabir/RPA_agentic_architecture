@@ -1,0 +1,177 @@
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+import af_state  # noqa: E402
+from af_state import StateError  # noqa: E402
+
+T = "2026-11-17T10:00:00Z"
+
+
+def at_design_approved():
+    s = af_state.new_state("P", ["journey"])
+    af_state.advance(s, "requirements", now=T)
+    af_state.approve(s, "requirements", now=T)
+    af_state.advance(s, "design", now=T)
+    af_state.approve(s, "design", now=T)
+    return s
+
+
+def at_test():
+    s = at_design_approved()
+    af_state.set_target(s, "ae", now=T)
+    af_state.advance(s, "implement", now=T)
+    af_state.advance(s, "test", now=T)
+    return s
+
+
+class StateTests(unittest.TestCase):
+    def test_new_state_valid(self):
+        s = af_state.new_state("P", ["journey", "html"], ["epic-referral-bots"])
+        self.assertEqual(s["phase"], "intake")
+        self.assertEqual(s["max_iterations"], 3)
+        self.assertEqual(s["kb"], {"domain_skills": ["epic-referral-bots"], "local": "02-Design/kb"})
+        self.assertEqual(s["history"][0]["event"], "started")
+        with self.assertRaises(StateError):
+            af_state.new_state("P", ["bogus"])
+
+    def test_forward_path(self):
+        s = at_design_approved()
+        af_state.set_target(s, "playwright", now=T)
+        for p in ("implement", "test", "final", "done"):
+            af_state.advance(s, p, now=T)
+            self.assertEqual(s["phase"], p)
+        self.assertEqual(s["history"][-1], {"at": T, "phase": "done", "event": "advance to done"})
+
+    def test_design_gate_required(self):
+        s = af_state.new_state("P", ["journey"])
+        af_state.advance(s, "requirements", now=T)
+        af_state.approve(s, "requirements", now=T)
+        af_state.advance(s, "design", now=T)
+        af_state.set_target(s, "ae", now=T)
+        with self.assertRaises(StateError):
+            af_state.advance(s, "implement", now=T)
+        self.assertEqual(s["phase"], "design")
+
+    def test_design_needs_target(self):
+        s = at_design_approved()
+        with self.assertRaises(StateError):
+            af_state.advance(s, "implement", now=T)
+
+    def test_requirements_gate_required(self):
+        s = af_state.new_state("P", ["journey"])
+        af_state.advance(s, "requirements", now=T)
+        with self.assertRaises(StateError):
+            af_state.advance(s, "design", now=T)
+
+    def test_iterate_until_max(self):
+        s = at_test()
+        for i in (1, 2, 3):
+            af_state.iterate(s, now=T)
+            self.assertEqual((s["phase"], s["iteration"]), ("implement", i))
+            af_state.advance(s, "test", now=T)
+        with self.assertRaises(StateError):
+            af_state.iterate(s, now=T)
+        self.assertEqual(s["iteration"], 3)
+
+    def test_iterate_only_from_test(self):
+        s = af_state.new_state("P", ["journey"])
+        with self.assertRaises(StateError):
+            af_state.iterate(s)
+
+    def test_backward_move_logged(self):
+        s = at_design_approved()
+        with self.assertRaises(StateError):
+            af_state.advance(s, "requirements", now=T)
+        af_state.advance(s, "requirements", reason="owner changed scope", now=T)
+        self.assertEqual(s["phase"], "requirements")
+        self.assertIn("owner changed scope", s["history"][-1]["event"])
+
+    def test_test_to_implement_only_via_iterate(self):
+        s = at_test()
+        with self.assertRaises(StateError):
+            af_state.advance(s, "implement", reason="x", now=T)
+
+    def test_skip_phase_rejected(self):
+        s = af_state.new_state("P", ["journey"])
+        with self.assertRaises(StateError):
+            af_state.advance(s, "design", now=T)
+        with self.assertRaises(StateError):
+            af_state.advance(s, "nowhere", now=T)
+
+    def test_auto_gate_rejected(self):
+        s = af_state.new_state("P", ["journey"])
+        s["gates"]["design"]["mode"] = "auto"
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(StateError):
+                af_state.save(d, s)
+            self.assertFalse(os.path.exists(os.path.join(d, "af-state.json")))
+        with self.assertRaises(StateError):
+            af_state.approve(af_state.new_state("P", ["journey"]), "nogate")
+
+    def test_target_must_be_known(self):
+        s = af_state.new_state("P", ["journey"])
+        with self.assertRaises(StateError):
+            af_state.set_target(s, "cobol", now=T)
+
+    def test_final_requires_target(self):
+        s = at_test()
+        s["target"] = None
+        with self.assertRaises(StateError):
+            af_state.advance(s, "final", now=T)
+        s2 = af_state.new_state("P", ["journey"])
+        with self.assertRaises(StateError):
+            af_state.advance(s2, "final", now=T)
+
+    def test_done_only_from_final(self):
+        s = af_state.new_state("P", ["journey"])
+        with self.assertRaises(StateError):
+            af_state.advance(s, "done", now=T)
+
+    def test_ae_scratch_unseal_flag_only_with_design_gate(self):
+        s = af_state.new_state("P", ["journey"])
+        with self.assertRaises(StateError):
+            af_state.approve(s, "requirements", ae_scratch_unseal=True, now=T)
+        self.assertNotIn("ae_scratch_unseal", s["gates"]["requirements"])
+        af_state.approve(s, "design", ae_scratch_unseal=True, now=T)
+        self.assertIs(s["gates"]["design"]["ae_scratch_unseal"], True)
+        af_state.approve(s, "design", ae_scratch_unseal=False, now=T)
+        self.assertIs(s["gates"]["design"]["ae_scratch_unseal"], False)
+        with tempfile.TemporaryDirectory() as d:
+            af_state.save(d, s)
+            self.assertEqual(af_state.load(d)["gates"]["design"]["status"], "approved")
+
+    def test_bracket_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = os.path.join(d, "[x]")
+            os.makedirs(root)
+            s = af_state.new_state("P", ["journey"])
+            af_state.save(root, s)
+            self.assertEqual(af_state.load(root), s)
+
+    def test_save_refuses_invalid(self):
+        s = af_state.new_state("P", ["journey"])
+        s["phase"] = "bogus"
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(StateError):
+                af_state.save(d, s)
+
+    def test_cli(self):
+        with tempfile.TemporaryDirectory() as d:
+            af_state.save(d, af_state.new_state("P", ["journey"]))
+            self.assertEqual(af_state.main([d, "show"]), 0)
+            self.assertEqual(af_state.main([d, "advance", "requirements"]), 0)
+            self.assertEqual(af_state.main([d, "advance", "design"]), 1)
+            self.assertEqual(af_state.main([d, "approve", "requirements"]), 0)
+            self.assertEqual(af_state.main([d, "target", "bad"]), 1)
+            self.assertEqual(af_state.main([d, "log", "note"]), 0)
+            self.assertEqual(af_state.main([d, "advance", "intake"]), 1)
+            self.assertEqual(af_state.main([d, "advance", "intake", "--reason", "redo"]), 0)
+            self.assertEqual(af_state.main([os.path.join(d, "none"), "show"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
