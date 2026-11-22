@@ -78,7 +78,19 @@ def advance(state, to_phase, reason="", now=None):
             raise StateError("test -> implement happens only through iterate")
         if not reason:
             raise StateError("moving back from %s to %s needs a non-empty reason" % (cur, to_phase))
-        event = "back to %s: %s" % (to_phase, reason)
+        reset = []
+        if ni <= afcore.PHASES.index("requirements"):
+            reset.append("requirements")
+        if ni <= afcore.PHASES.index("design"):
+            reset.append("design")
+        for g in reset:
+            gate = state["gates"].setdefault(g, {"mode": "human"})
+            gate["status"] = "pending"
+            if g == "design":
+                gate["ae_scratch_unseal"] = False
+        event = "moved back to %s: %s" % (to_phase, reason)
+        if reset:
+            event += "; gates reset: %s" % ", ".join(reset)
     else:
         if ni != ci + 1:
             raise StateError("cannot skip from %s to %s" % (cur, to_phase))

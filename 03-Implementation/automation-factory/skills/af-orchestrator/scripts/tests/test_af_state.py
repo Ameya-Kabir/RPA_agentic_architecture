@@ -90,6 +90,40 @@ class StateTests(unittest.TestCase):
         self.assertEqual(s["phase"], "requirements")
         self.assertIn("owner changed scope", s["history"][-1]["event"])
 
+    def test_backward_to_requirements_resets_both_gates(self):
+        s = at_design_approved()
+        af_state.set_target(s, "ae", now=T)
+        af_state.advance(s, "requirements", reason="scope", now=T)
+        self.assertEqual(s["gates"]["requirements"]["status"], "pending")
+        self.assertEqual(s["gates"]["design"]["status"], "pending")
+        self.assertEqual(s["target"], "ae")
+        self.assertEqual(s["history"][-1]["event"],
+                         "moved back to requirements: scope; gates reset: requirements, design")
+        s2 = at_design_approved()
+        af_state.advance(s2, "intake", reason="redo", now=T)
+        self.assertEqual(s2["gates"]["requirements"]["status"], "pending")
+        self.assertEqual(s2["gates"]["design"]["status"], "pending")
+
+    def test_backward_to_design_resets_design_gate_and_unseal_flag(self):
+        s = at_design_approved()
+        af_state.approve(s, "design", ae_scratch_unseal=True, now=T)
+        af_state.set_target(s, "ae", now=T)
+        af_state.advance(s, "implement", now=T)
+        af_state.advance(s, "design", reason="rework", now=T)
+        self.assertEqual(s["gates"]["design"]["status"], "pending")
+        self.assertIs(s["gates"]["design"]["ae_scratch_unseal"], False)
+        self.assertEqual(s["gates"]["requirements"]["status"], "approved")
+        self.assertTrue(s["history"][-1]["event"].endswith("gates reset: design"))
+        with self.assertRaises(StateError):
+            af_state.advance(s, "implement", now=T)
+
+    def test_iterate_does_not_reset_gates(self):
+        s = at_test()
+        af_state.iterate(s, now=T)
+        self.assertEqual(s["gates"]["requirements"]["status"], "approved")
+        self.assertEqual(s["gates"]["design"]["status"], "approved")
+        self.assertNotIn("reset", s["history"][-1]["event"])
+
     def test_test_to_implement_only_via_iterate(self):
         s = at_test()
         with self.assertRaises(StateError):
