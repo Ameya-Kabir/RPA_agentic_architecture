@@ -583,9 +583,12 @@ against the real system (owner's action, UAT first).
     kept.
   - `stepName` is used for names and descriptions only when `safe_step_name` returns it; otherwise the name falls
     back to `id` → `name` → `<tag>_<n>`.
-  - Text-like attribute predicates (`@title, @alt, @placeholder, @aria-label, @aria-valuetext, @aria-description,
-    @aria-placeholder, @aria-roledescription`) follow the text rule; `@value` literals are always recorded data
-    (like HTML `value` attributes).
+  - Text-like attribute predicates (`@title, @alt, @placeholder`, and **every `aria-*` attribute not in
+    `afcore.ARIA_TOKEN_ATTRS`**) follow the text rule; `@value` literals are always recorded data (like HTML `value`
+    attributes). `ARIA_TOKEN_ATTRS` is a closed allowlist of enumerated, numeric and id-reference ARIA attributes
+    (e.g. `aria-expanded, aria-hidden, aria-selected, aria-checked, aria-controls, aria-labelledby,
+    aria-describedby, aria-level, aria-rowindex`); an ARIA attribute not on it, including future ones, is treated
+    as text (ruling 2026-11-22). Test-hook `data-*` values must also contain no whitespace.
   - `@role` literals are kept only when they are a WAI-ARIA role token (a fixed list in `afcore.ARIA_ROLES`);
     any other role value is recorded data. `@for` literals are kept only when they look like an element id (no
     whitespace, not dynamic); otherwise they are recorded data. These rules hold in XPath and CSS, in the converter
