@@ -13,13 +13,17 @@ Rules (one predicate each, shared with leak_check.py so the gate and the sanitiz
   href/src and `value` stay with their value cleared (=""); every other data-* and every other attribute is
   dropped (ruling 2026-11-22: free-form data-* values and URL path slugs can carry names).
 - Safety net (parity): a kept text, attribute value or class token is replaced / dropped (counted as
-  parity_dropped) when it, or its URL-decoded (unquote_plus) or HTML-unescaped form (repeated until stable, at
-  most 3 times), contains any form leak_check.scan searches (leak_check.search_forms: raw, JSON-, HTML/XML- and
-  URL-escaped) of a value the gate collects from the same raw page. So the sanitized copy always passes the gate
-  run on the raw page.
+  parity_dropped) when, for a value v the gate collects from the same raw page,
+  (a) it, or its URL-decoded (unquote_plus) or HTML-unescaped form (until stable, at most 3 times), contains one of
+      leak_check.search_forms(v) (raw, JSON-, HTML/XML- and URL-escaped), or
+  (b) afcore.canon(v) is a substring of afcore.canon(s) or of afcore.canon(written form of s) (html.escape with
+      quote=True for attributes, quote=False for text).
+  leak_check.scan searches exactly (a)'s forms and (b)'s canonical form, so the sanitized copy always passes the
+  gate run on the raw page.
 Output is counts only; nothing from the page is printed. Exit 0 written, 1 refused or failed.
 """
 import argparse
+import collections
 import html as htmlmod
 import os
 import re
@@ -40,9 +44,15 @@ _NAME_RE = re.compile(r"[a-z][a-z0-9_.:-]*")
 _MAX_UNESCAPE = 3
 
 
+ParityTaint = collections.namedtuple("ParityTaint", "forms canon")
+
+
 def parity_taint(raw_html):
-    """Taint over every search form (leak_check.search_forms) of every value the gate collects from the page."""
-    return Taint({f for v in leak_check.collect_from_html(raw_html or "") for f in leak_check.search_forms(v)})
+    """ParityTaint(forms, canon) of the values the gate collects from the page: a Taint over every search form
+    (leak_check.search_forms) and a Taint over every canonical form (afcore.canon)."""
+    vals = leak_check.collect_from_html(raw_html or "")
+    return ParityTaint(Taint({f for v in vals for f in leak_check.search_forms(v)}),
+                       Taint({afcore.canon(v) for v in vals}))
 
 
 def decoded_forms(s):
@@ -58,9 +68,15 @@ def decoded_forms(s):
     return out
 
 
-def parity_hit(taint, s):
-    """True when `s` (or a decoded form of it) contains a search form of a collected value (case-sensitive)."""
-    return any(taint.hit(f, exact=True) for f in decoded_forms(s or ""))
+def parity_hit(taint, s, quote=False):
+    """True when the kept string `s` may reveal a collected value (case-sensitive): `s` or a decoded form of it
+    contains a search form, or canon(s) / canon(html.escape(s, quote)) (its written form) contains a canonical
+    collected value. quote=True for attribute values, False for text."""
+    s = s or ""
+    if any(taint.forms.hit(f, exact=True) for f in decoded_forms(s)):
+        return True
+    return taint.canon.hit(afcore.canon(s), exact=True) or \
+        taint.canon.hit(afcore.canon(htmlmod.escape(s, quote=quote)), exact=True)
 
 
 def keep_attribute(tag, name, value):
@@ -89,8 +105,8 @@ class _Sanitizer(leak_check.PageParser):
         self.taint, self.out, self.skip = taint, [], 0
         self.counts = {"text_replaced": 0, "values_cleared": 0, "scripts_dropped": 0, "parity_dropped": 0}
 
-    def _tainted(self, s):
-        if parity_hit(self.taint, s):
+    def _tainted(self, s, quote=True):
+        if parity_hit(self.taint, s, quote):
             self.counts["parity_dropped"] += 1
             return True
         return False
@@ -148,7 +164,7 @@ class _Sanitizer(leak_check.PageParser):
             return
         if not data.strip():
             self.out.append(data)
-        elif afcore.classify_text(tag, data.strip()) == "keep" and not self._tainted(data):
+        elif afcore.classify_text(tag, data.strip()) == "keep" and not self._tainted(data, quote=False):
             self.out.append(htmlmod.escape(data, quote=False))
         else:
             self.counts["text_replaced"] += 1

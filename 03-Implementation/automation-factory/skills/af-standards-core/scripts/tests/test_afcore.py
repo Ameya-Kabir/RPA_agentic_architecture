@@ -169,6 +169,25 @@ class AfcoreTests(unittest.TestCase):
         self.assertEqual(k("data-testid", "Rowan Pike", "div"), "data")
         self.assertEqual(k("data-qa", "save\tnote", "button"), "data")
 
+    def test_canon(self):
+        # fix round 2: one canonical form (unquote_plus and html.unescape alternated until stable, max 6 passes,
+        # whitespace runs collapsed, stripped); all five review probe strings
+        c = afcore.canon
+        self.assertEqual(c("Tom &amp;amp; Co"), "Tom & Co")
+        self.assertEqual(c("Tom &amp; Co"), "Tom & Co")
+        self.assertEqual(c("O&amp;#x27;Neil Ray"), "O'Neil Ray")
+        self.assertEqual(c("O'Neil Ray"), "O'Neil Ray")
+        self.assertEqual(c("Kim%252BLee"), "Kim Lee")
+        self.assertEqual(c("Kim%20%26amp%3Bamp%3B%20Lee"), "Kim & Lee")
+        self.assertEqual(c("  Jane\n\t  Roe+Jr "), "Jane Roe Jr")
+        self.assertEqual(c(""), "")
+        self.assertEqual(c(None), "")
+        # at most 6 passes: a 7-fold encoding stops partway (no endless decoding)
+        deep = "Kim Lee"
+        for _ in range(8):
+            deep = deep.replace("%", "%25").replace(" ", "%20")
+        self.assertNotEqual(c(deep), "Kim Lee")
+
     def test_aria_token_allowlist_other_aria_is_text(self):
         # ruling 2026-11-22 (fix round 1): a closed allowlist of token ARIA attributes; any other aria-* is text
         names = ("activedescendant atomic autocomplete busy checked colcount colindex colspan controls current "

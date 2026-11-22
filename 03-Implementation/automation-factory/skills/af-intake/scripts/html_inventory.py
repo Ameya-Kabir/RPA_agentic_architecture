@@ -103,12 +103,12 @@ def _literal_ok(attr, lit, tag):
 def strategy_ok(strategy, tag, taint=None):
     """True when a proposed strategy carries no recorded data (the converters' rules, checked again here).
 
-    `taint` is sanitize_html.parity_taint of the input page; parity_hit also catches encoded forms.
+    `taint` is sanitize_html.parity_taint of the input page; parity_hit also catches encoded and canonical forms.
     """
     by, v = strategy.get("by"), strategy.get("value")
     if by == "index":
         return tag in FRAME_TAGS and isinstance(v, int) and v >= 0
-    if not isinstance(v, str) or not v or (taint is not None and parity_hit(taint, v)):
+    if not isinstance(v, str) or not v or (taint is not None and parity_hit(taint, v, quote=True)):
         return False
     if by in ("id", "name"):
         return (afcore.attr_literal_kind(by, v, tag) == "keep" and not UNSAFE_RE.search(v)

@@ -15,6 +15,8 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "af-standards-core", "sc
 import html_inventory as hi  # noqa: E402
 import sanitize_html as sh  # noqa: E402
 import leak_check  # noqa: E402
+import afcore  # noqa: E402
+from test_sanitize_html import PROBE3  # noqa: E402
 
 PAGES = sorted(n for n in os.listdir(FIX) if n.startswith("page_") and n.endswith(".html"))
 
@@ -122,6 +124,16 @@ class InventoryTests(unittest.TestCase):
         dumped = json.dumps(hi.inventory(raw))
         for v in ("Jane", "Kim", "Rowan", "Ivy"):
             self.assertNotIn(v, dumped)
+
+    def test_probe3_never_listed_or_suggested(self):
+        # fix round 2: nothing whose canonical form holds a collected value reaches the inventory output
+        for name, raw in PROBE3.items():
+            with self.subTest(probe=name):
+                inv = hi.inventory(raw)
+                ctext = afcore.canon(json.dumps(inv)) + " | " + afcore.canon(json.dumps(inv, ensure_ascii=False))
+                for v in leak_check.collect_from_html(raw):
+                    self.assertNotIn(afcore.canon(v), ctext)
+                self.assertFalse([s for e in inv for s in e["suggested"] if s["by"] == "id"])
 
     def test_strategy_ok_uses_encoded_forms(self):
         taint = hi.parity_taint("<td>Jane Roe</td>")
@@ -245,6 +257,19 @@ class CliTests(unittest.TestCase):
             self.assertEqual(code, 1, rel)
             self.assertIn("refused", out)
             self.assertNotIn("Jane Roe", out)
+
+    def test_probe3_stdout_passes_gate(self):
+        # fix round 2: inventory stdout of each sanitized probe holds nothing the gate finds
+        for name, raw in PROBE3.items():
+            with self.subTest(probe=name):
+                p = self.write("01-Resources/sanitized/%s.html" % name, sh.sanitize_html(raw)[0])
+                code, out = self.run_cli(p)
+                self.assertEqual(code, 0, out)
+                ctext = afcore.canon(out)
+                for v in leak_check.collect_from_html(raw):
+                    for f in leak_check.search_forms(v):
+                        self.assertNotIn(f, out)
+                    self.assertNotIn(afcore.canon(v), ctext)
 
     def test_allow_raw_prints_counts_only(self):
         raw = self.write("01-Resources/raw/p.html", read_fixture("page_table.html"))

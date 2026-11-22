@@ -130,10 +130,14 @@ test-hook names are locator attributes on the journey side (XPath/CSS allowlist,
 - `sanitize_html.py` uses the same parser and predicates, plus a parity safety net: a kept text, attribute value
   or class token is replaced or dropped (counted as `parity_dropped`) when it, or its URL-decoded or HTML-unescaped
   form, contains any form the scan searches for (`leak_check.search_forms`) of a value collected from the same raw
-  page. So a sanitized page always passes the gate run on its raw page. `html_inventory.py` applies the same check
-  to every strategy it proposes.
+  page, or when `afcore.canon` of a collected value is a substring of `canon` of the kept string or of its written
+  (HTML-escaped) form. The scan searches exactly those forms, so a sanitized page always passes the gate run on its
+  raw page. `html_inventory.py` applies the same check to every strategy it proposes.
 - Values of ≥ 4 chars (not `true/false/null/none`) are searched in every other text file of the project, raw and
-  JSON-escaped (ASCII and non-ASCII), HTML/XML-escaped and URL-encoded (`quote`, `quote_plus`). The scan skips
+  JSON-escaped (ASCII and non-ASCII), HTML/XML-escaped and URL-encoded (`quote`, `quote_plus`), and in canonical
+  form: `afcore.canon(value)` (`unquote_plus` and `html.unescape` alternated until stable, at most 6 passes,
+  whitespace collapsed) is searched in `canon(file text)`, computed once per file; each (file, value) pair is
+  reported once. The scan skips
   `target`, `.git`, `raw`, `node_modules`, `.venv`, `__pycache__`.
 - **No silent pass.** A missing raw folder, a `--raw` that is not a folder or is the project root or one of its
   parents, or a raw folder that yields nothing, is `LK2` (warn by default, error with `--raw`). `LK2` means

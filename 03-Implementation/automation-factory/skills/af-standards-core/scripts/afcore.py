@@ -1,9 +1,11 @@
 """Shared helpers of the automation-factory plugin (stdlib only)."""
 import collections
+import html as htmlmod
 import json
 import os
 import re
 import tempfile
+import urllib.parse
 
 ACTIONS = frozenset((
     "navigate click set_value get_value select_option keypress scroll wait assert decision loop call "
@@ -106,6 +108,24 @@ def classify_text(tag, text):
 
 _DIGITS_RE = re.compile(r"\d{4,}")
 _HEX_RE = re.compile(r"[0-9a-fA-F]{8,}")
+
+
+_CANON_PASSES = 6
+
+
+def canon(s):
+    """One canonical form for comparing recorded values with written text (ruling 2026-11-22, fix round 2).
+
+    urllib.parse.unquote_plus and html.unescape alternate until the string stops changing (at most 6 passes of
+    the pair), then whitespace runs collapse to one space and the result is stripped.
+    """
+    cur = s if isinstance(s, str) else ""
+    for _ in range(_CANON_PASSES):
+        nxt = htmlmod.unescape(urllib.parse.unquote_plus(cur))
+        if nxt == cur:
+            break
+        cur = nxt
+    return " ".join(cur.split())
 
 
 def is_dynamic_id(value):

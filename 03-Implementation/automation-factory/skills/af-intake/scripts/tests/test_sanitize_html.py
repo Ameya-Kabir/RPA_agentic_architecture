@@ -12,9 +12,18 @@ FIX = os.path.join(HERE, "fixtures")
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "af-standards-core", "scripts"))
 import sanitize_html as sh  # noqa: E402
+import afcore  # noqa: E402
 import leak_check  # noqa: E402
 
 PAGES = sorted(n for n in os.listdir(FIX) if n.startswith("page_") and n.endswith(".html"))
+# Re-review probes (fix round 2): synthetic values.
+PROBE3 = {
+    "rev_text": "<td>Tom &amp;amp; Co</td><label>Tom &amp; Co</label>",
+    "rev_attr": "<td>Tom &amp;amp; Co</td><button title='Tom &amp; Co'>x</button>",
+    "rev_quote": "<td>O&amp;#x27;Neil Ray</td><button title=\"O'Neil Ray\">x</button>",
+    "dbl_url": "<td>Kim Lee</td><input id='Kim%252BLee'>",
+    "unq_then_unesc": "<td>Kim &amp; Lee</td><input id='Kim%20%26amp%3Bamp%3B%20Lee'>",
+}
 
 
 def read_fixture(name):
@@ -171,6 +180,25 @@ class AttributeTests(unittest.TestCase):
         self.assertIn("<th>", out)
         self.assertEqual(counts["parity_dropped"], 3)
 
+    def test_canonical_forms_of_collected_values_dropped(self):
+        # fix round 2 (probe3): reverse direction (the written escape equals the collected escaped value) and
+        # composed / repeated decoding
+        for html in PROBE3.values():
+            with self.subTest(html=html):
+                out, counts = sh.sanitize_html(html)
+                self.assertGreater(counts["parity_dropped"], 0)
+                ctext = afcore.canon(out)
+                for v in leak_check.collect_from_html(html):
+                    self.assertNotIn(afcore.canon(v), ctext)
+        self.assertEqual(san(PROBE3["rev_text"]), "<td>[text]</td><label>[text]</label>")
+        self.assertEqual(san(PROBE3["dbl_url"]), "<td>[text]</td><input>")
+
+    def test_parity_hit_written_form(self):
+        pt = sh.parity_taint("<td>Tom &amp;amp; Co</td>")
+        self.assertTrue(sh.parity_hit(pt, "Tom & Co"))               # text: escape(quote=False) -> Tom &amp; Co
+        self.assertTrue(sh.parity_hit(pt, "Tom & Co", quote=True))
+        self.assertFalse(sh.parity_hit(pt, "Sign In"))
+
     def test_unlisted_aria_follows_text_rule(self):
         out = san("<div aria-braillelabel='Jane Roe' aria-foo='Kim Lee' aria-expanded='false'>x</div>"
                   "<button aria-braillelabel='Close' aria-keyshortcuts='Alt Shift'>Go</button>")
@@ -272,6 +300,14 @@ class LeakParityTests(unittest.TestCase):
         for name, html in probes.items():
             with self.subTest(probe=name):
                 values = self.place(name, html)
+                self.assertTrue(values)
+                self.assertEqual(leak_check.scan(self.tmp, values), [])
+
+    def test_probe3_pass_leak_check(self):
+        # fix round 2: the five re-review probes end to end through the (widened) gate
+        for name, html in PROBE3.items():
+            with self.subTest(probe=name):
+                values = self.place(name + ".html", html)
                 self.assertTrue(values)
                 self.assertEqual(leak_check.scan(self.tmp, values), [])
 

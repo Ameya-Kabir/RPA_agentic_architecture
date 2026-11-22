@@ -465,6 +465,24 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(sorted(f.path for f in leak_check.scan(self.root, vals)),
                          ["a.txt", "b.xml", "c.xml", "d.xml"])
 
+    def test_canonical_form_searched(self):
+        # fix round 2: canon(file text) is searched for canon(value), once per (file, value) pair
+        self.write("a.txt", "id=Kim%252BLee")
+        self.write("b.html", "<input id='Kim%20%26amp%3Bamp%3B%20Lee'>")
+        self.write("c.md", "Rowan\n   Pike and again Rowan  Pike, Rowan%20Pike")
+        self.write("d.txt", "O&amp;#x27;Neil Ray")
+        self.write("e.txt", "Kim Leeway")  # canon substring rule: still a hit (fails closed)
+        self.write("f.txt", "nothing to see")
+        fs = leak_check.scan(self.root, {"Kim Lee", "Kim & Lee", "Rowan Pike", "O'Neil Ray"})
+        got = sorted((f.path, f.message) for f in fs)
+        self.assertEqual(sorted(p for p, _ in got), ["a.txt", "b.html", "c.md", "d.txt", "e.txt"])
+        self.assertEqual(len(set(got)), len(got))
+
+    def test_canonical_value_shorter_than_min_len_ignored(self):
+        # a value whose canonical form is too short must not match everything
+        self.write("a.txt", "plain text with spaces")
+        self.assertEqual(leak_check.scan(self.root, {"%20%20%20%20", "+++++"}), [])
+
     def test_lk0_path_relative(self):
         self.write("01-Resources/raw/sub/broken.json", "{")
         code, out = self.run_cli(self.root)

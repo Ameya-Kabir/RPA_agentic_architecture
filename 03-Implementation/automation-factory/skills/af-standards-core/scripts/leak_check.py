@@ -50,7 +50,6 @@ _ATTR_FIELDS = ("id", "name", "className")
 _XPATH_FIELDS = ("xPath", "iframeXPath")
 _XPATH_LIST_FIELDS = ("allPossibleXPaths",)
 _URL_FIELDS = ("URL",)
-_TEXT_ATTRS = afcore.TEXT_ATTRS
 _URL_ATTRS = frozenset(("href", "src"))
 _TOKEN_ATTRS = frozenset(("id", "name", "class"))  # dynamic whitespace-separated tokens collected
 SAFELINKS_HOST = "safelinks.protection.outlook.com"
@@ -174,8 +173,10 @@ def css_tokens(css):
 
 
 def css_attr_is_stable(attr):
-    """Stable locator attributes of a CSS selector (spec 12): id, name, type, placeholder, title, for, role,
-    the test-hook data-* attributes (afcore.TEST_HOOK_ATTRS), aria-* (the XPath set)."""
+    """Stable locator attributes of a CSS selector (spec 12, the XPath set): id, name, type, placeholder, title,
+    for, role, the test-hook data-* attributes (afcore.TEST_HOOK_ATTRS) and every aria-*. Their literals are still
+    checked by afcore.attr_literal_kind: text-like ones (placeholder, title, aria-* not in afcore.ARIA_TOKEN_ATTRS)
+    by the text rule, the others only when dynamic. Any other attribute's literal is collected."""
     return attr in _CSS_STABLE_ATTRS or attr.startswith("aria-")
 
 
@@ -480,11 +481,16 @@ def _read_text(path):
 def scan(project_root, values, owner_literals=frozenset(), exclude=()):
     """LK1 error per (file, value) pair found, raw or escaped, in a text file outside the skipped dirs.
 
-    A value exactly equal (case-sensitive) to an owner literal is dropped; nothing else is.
+    A value is found when any of its search_forms occurs in the file text, or its canonical form (afcore.canon,
+    at least MIN_LEN chars) occurs in the canonical form of the file text (computed once per file). Each
+    (file, value) pair is reported once. A value exactly equal (case-sensitive) to an owner literal is dropped;
+    nothing else is.
     """
     owned = frozenset(l.strip() for l in owner_literals if afcore.is_valid_owner_literal(l))
     ordered = sorted(v for v in values if v not in owned)
     forms = [search_forms(v) for v in ordered]
+    canons = [afcore.canon(v) for v in ordered]
+    canons = [c if len(c) >= MIN_LEN and c.lower() not in _IGNORED else None for c in canons]
     excl = [os.path.join(project_root, "01-Resources", "raw")] + list(exclude)
     findings = []
     if not ordered:
@@ -498,8 +504,9 @@ def scan(project_root, values, owner_literals=frozenset(), exclude=()):
         except OSError:
             findings.append(Finding("LK0", "error", rel, "file could not be read"))
             continue
-        for k, (v, fs) in enumerate(zip(ordered, forms), 1):
-            if any(f in text for f in fs):
+        ctext = afcore.canon(text)
+        for k, (v, fs, cv) in enumerate(zip(ordered, forms, canons), 1):
+            if any(f in text for f in fs) or (cv is not None and cv in ctext):
                 findings.append(Finding("LK1", "error", rel, "recorded value #%d (length %d) found" % (k, len(v))))
     return findings
 
