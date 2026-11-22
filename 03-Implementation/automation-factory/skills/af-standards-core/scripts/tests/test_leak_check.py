@@ -437,5 +437,77 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual([f.path for f in leak_check.scan(self.root, vals)], ["notes.txt"])
 
 
+class OwnerLiteralTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="leak[ol] ")
+        self.root = os.path.join(self.tmp, "proj")
+        os.makedirs(self.root)
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.write("01-Resources/raw/j.json", json.dumps(journey(
+            event(eventType="Web Click", tagName="A", linkText="Sign Out"),
+            event(eventType="Web Click", tagName="A", linkText="Sign Out Now"))))
+
+    def write(self, rel, text):
+        path = os.path.join(self.root, *rel.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def stepdoc(self, literals, text):
+        d = {"schema": "af-stepdoc/1", "note": text}
+        if literals is not None:
+            d["owner_literals"] = literals
+        self.write("02-Design/step-document.json", json.dumps(d))
+
+    def cli(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = leak_check.main(["leak_check.py", self.root])
+        return code, out.getvalue()
+
+    def vals(self):
+        return leak_check.collect_recorded_values(os.path.join(self.root, "01-Resources", "raw"))
+
+    def test_owner_literal_exact_match_excluded(self):
+        self.assertIn("Sign Out", self.vals())
+        self.stepdoc(["Sign Out"], "Sign Out")
+        self.assertEqual(leak_check.scan(self.root, self.vals(), frozenset({"Sign Out"})), [])
+        code, out = self.cli()
+        self.assertEqual(code, 0, out)
+
+    def test_owner_literal_near_match_still_flagged(self):
+        self.stepdoc(["Sign Out"], "Sign Out Now")
+        fs = leak_check.scan(self.root, self.vals(), frozenset({"Sign Out"}))
+        self.assertEqual([f.code for f in fs], ["LK1"])
+        self.assertEqual(self.cli()[0], 1)
+        # case-sensitive
+        self.assertEqual([f.code for f in leak_check.scan(self.root, {"Sign Out"}, frozenset({"sign out"}))],
+                         ["LK1"])
+
+    def test_literal_is_stripped_like_collector(self):
+        self.stepdoc([" Sign Out "], "Sign Out")
+        self.assertEqual(self.cli()[0], 0)
+
+    def test_invalid_stepdoc_ignores_literals(self):
+        self.stepdoc(["Sign Out 9"], "Sign Out Sign Out")
+        code, out = self.cli()
+        self.assertEqual(code, 1, out)
+        self.assertIn("LK1 error", out)
+        self.assertIn("LK3 warn 02-Design/step-document.json: step document invalid, owner literals ignored", out)
+
+    def test_invalid_stepdoc_lk3_only_exit_2(self):
+        self.write("01-Resources/raw/j.json", json.dumps(journey(
+            event(eventType="Web Click", tagName="A", linkText="Sign Out"))))
+        self.write("02-Design/step-document.json", "{not json")
+        code, out = self.cli()
+        self.assertEqual(code, 2, out)
+        self.assertIn("LK3 warn", out)
+
+    def test_missing_stepdoc_no_finding(self):
+        code, out = self.cli()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("LK3", out)
+
+
 if __name__ == "__main__":
     unittest.main()

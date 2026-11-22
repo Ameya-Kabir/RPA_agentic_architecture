@@ -14,7 +14,9 @@ Collects recorded values (spec section 12) from raw inputs (default <root>/01-Re
 Values shorter than 4 chars and true/false/null/none are ignored. Then every text file of the project (outside
 raw/target/.git/node_modules/.venv/__pycache__) is searched for each value, raw or JSON/HTML/XML/URL-escaped.
 Findings name the file and `recorded value #k (length n)`; the value itself is never printed.
-LK0 unreadable input, LK1 leak, LK2 nothing to check against (warn by default, error with --raw).
+LK0 unreadable input, LK1 leak, LK2 nothing to check against (warn by default, error with --raw), LK3 step
+document invalid so its owner literals were ignored (warn).
+Owner literals (spec 7.4) from a valid <root>/02-Design/step-document.json are exempt, by exact match only.
 """
 import argparse
 import codecs
@@ -29,6 +31,7 @@ import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import afcore  # noqa: E402
+import validate_contract  # noqa: E402
 from afcore import Finding  # noqa: E402
 
 MIN_LEN = 4
@@ -360,9 +363,13 @@ def _read_text(path):
     return data.decode("utf-8-sig", errors="replace")
 
 
-def scan(project_root, values, exclude=()):
-    """LK1 error per (file, value) pair found, raw or escaped, in a text file outside the skipped dirs."""
-    ordered = sorted(values)
+def scan(project_root, values, owner_literals=frozenset(), exclude=()):
+    """LK1 error per (file, value) pair found, raw or escaped, in a text file outside the skipped dirs.
+
+    A value exactly equal (case-sensitive) to an owner literal is dropped; nothing else is.
+    """
+    owned = frozenset(l.strip() for l in owner_literals if isinstance(l, str))
+    ordered = sorted(v for v in values if v not in owned)
     forms = [search_forms(v) for v in ordered]
     excl = [os.path.join(project_root, "01-Resources", "raw")] + list(exclude)
     findings = []
@@ -398,6 +405,23 @@ def _display_input(path, root, raw):
     return _relative(path, root if _is_within(path, root) else raw)
 
 
+def _owner_literals(project_root):
+    """(literals, findings) from <root>/02-Design/step-document.json; none when missing or invalid."""
+    path = os.path.join(project_root, "02-Design", "step-document.json")
+    if not os.path.isfile(path):
+        return frozenset(), []
+    shown = _relative(path, project_root)
+    try:
+        doc = afcore.load_json(path)
+        ok = not any(f.severity == "error" for f in validate_contract.validate_stepdoc(doc))
+    except (OSError, ValueError):
+        ok = False
+    if not ok:
+        return frozenset(), [Finding("LK3", "warn", shown, "step document invalid, owner literals ignored")]
+    lits = doc.get("owner_literals") or []
+    return frozenset(l.strip() for l in lits), []
+
+
 def check(project_root, raw_dir=None):
     """All findings for `project_root`. LK2 (warn, or error when `raw_dir` is given) when nothing can be checked."""
     explicit = raw_dir is not None
@@ -415,7 +439,8 @@ def check(project_root, raw_dir=None):
                         "raw input could not be %s" % e.reason)]
     if not values:
         return [Finding("LK2", sev, shown, "no recorded values collected from raw input folder")]
-    return scan(project_root, values, exclude=(raw,))
+    lits, extra = _owner_literals(project_root)
+    return scan(project_root, values, exclude=(raw,), owner_literals=lits) + extra
 
 
 def main(argv):

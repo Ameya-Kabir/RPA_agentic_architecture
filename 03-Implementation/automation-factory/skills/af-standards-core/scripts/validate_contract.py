@@ -204,6 +204,29 @@ def validate_stepdoc(doc):
             out.append(_f("V8", "flow", "flow names unknown module %s" % fm))
 
     out.extend(_check_v13(doc, params, by_id, flow_order))
+    out.extend(_check_owner_literals(doc))
+    return out
+
+
+def _check_owner_literals(doc):
+    lits = doc.get("owner_literals")
+    if lits is None:
+        return []
+    if not isinstance(lits, list):
+        return [_f("V15", "owner_literals", "owner_literals must be a list of strings")]
+    out = []
+    for i, lit in enumerate(lits):
+        path = "owner_literals[%d]" % i
+        if not isinstance(lit, str):
+            out.append(_f("V15", path, "owner literal must be a string"))
+        elif not lit.strip():
+            out.append(_f("V15", path, "owner literal must not be empty"))
+        elif len(lit) > 40:
+            out.append(_f("V15", path, "owner literal must be at most 40 characters"))
+        elif any(c.isdigit() for c in lit) or "@" in lit:
+            out.append(_f("V15", path, "owner literal must not contain a digit or '@'"))
+        elif afcore.is_dynamic_id(lit):
+            out.append(_f("V15", path, "owner literal must not be a dynamic id"))
     return out
 
 

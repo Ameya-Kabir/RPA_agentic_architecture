@@ -179,6 +179,7 @@ Findings print as `<CODE> <severity> <path>: <message>`; exit 0 clean, 1 any err
 | `V12` (warn) | absolute XPath not last |
 | `V13` | `${name}` in a strategy is neither a parameter nor an earlier `get_value` output |
 | `V14` | locator without strategies, or `by` not allowed |
+| `V15` | `owner_literals` not a list, or an entry that is not a string, is empty, is over 40 chars, has a digit or `@`, or is a dynamic id |
 | `TCV0`–`TCV8` | test cases: schema, id, kind, page state, duplicate, no `reqs`, undefined locator (only with `--stepdoc`), bad req id / priority / origin, wrong type |
 | `ST0`–`ST6` | state: schema, phase, mode not `human`, `ae_scratch_unseal` misplaced, target, iteration counters, gates shape |
 | `RS0`–`RS2` | results: schema, verdict, case statuses |
@@ -187,9 +188,13 @@ Findings print as `<CODE> <severity> <path>: <message>`; exit 0 clean, 1 any err
 ### `leak_check.py <project_root> [--raw <dir>]`
 
 `LK0` unreadable input or file, `LK1` recorded value found (message names the file and `recorded value #k
-(length n)`, never the value), `LK2` nothing to check against (warn; error with `--raw`). Default raw folder:
+(length n)`, never the value), `LK2` nothing to check against (warn; error with `--raw`), `LK3` (warn) the step
+document `<project_root>/02-Design/step-document.json` exists but fails `validate_stepdoc`, so its owner literals
+are ignored. Owner literals (top-level `owner_literals` of a valid step document) are the only values dropped
+from the scan, by exact case-sensitive match after `strip()`. A missing step document gives no finding and no
+literals. Default raw folder:
 `<project_root>/01-Resources/raw`. Exit 0 clean; 1 any error (`LK0`/`LK1`, or `LK2` with `--raw`); 2 warnings
-only (`LK2` by default).
+only (`LK2` by default, `LK3`).
 
 ### `trace_check.py <project_root>`
 

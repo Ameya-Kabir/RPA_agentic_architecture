@@ -51,6 +51,9 @@ Credentials exist only as secret parameters, resolved at run time.
 - Owner literals: the owner may mark a fixed UI word or an invented constant as `"literal": true` (spec 7.4,
   section 12). That is classifying UI chrome, not lifting rule 3; it never applies to user ids, one-time codes,
   e-mail addresses, patient data or dynamic ids.
+- Owner literals (`owner_literals` in the step document, `V15`) are the only way a link word passes the leak
+  check: an exact, case-sensitive match of a collected value is not flagged; a near match still is. Only the
+  owner adds them, at a gate. If the step document is invalid the literals are ignored (`LK3`, warn).
 - Samples used to test the factory are synthetic. The real `01-Resources/EG_Journey/` files are never committed
   and never copied into the plugin.
 

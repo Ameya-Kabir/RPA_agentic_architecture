@@ -371,6 +371,25 @@ class RuleGapTests(unittest.TestCase):
         sd["locators"]["LOC_otp_code"]["strategies"] = []
         self.assertIn("V14", codes(vc.validate_stepdoc(sd)))
 
+    def test_v15_owner_literal_rules(self):
+        self.sd["owner_literals"] = ["Sign Out", "Logout"]
+        self.assertEqual(vc.validate_stepdoc(self.sd), [])
+        for bad in ("Sign Out 2", "a@b", "x" * 41, "deadbeef1234", "", 7, None, ["Sign Out"]):
+            sd = fx("stepdoc_ok.json")
+            sd["owner_literals"] = ["Sign Out", bad]
+            fs = [f for f in vc.validate_stepdoc(sd) if f.code == "V15"]
+            self.assertEqual(len(fs), 1, repr(bad))
+            self.assertEqual(fs[0].severity, "error")
+        sd = fx("stepdoc_ok.json")
+        sd["owner_literals"] = ["x" * 40]
+        self.assertEqual(vc.validate_stepdoc(sd), [])
+
+    def test_v15_non_list_is_finding_not_crash(self):
+        for bad in ("Sign Out", {"a": 1}, 5):
+            sd = fx("stepdoc_ok.json")
+            sd["owner_literals"] = bad
+            self.assertIn("V15", codes(vc.validate_stepdoc(sd)))
+
     def test_tcv0_bad_schema(self):
         tc = fx("testcases_ok.json")
         tc["schema"] = "x"
