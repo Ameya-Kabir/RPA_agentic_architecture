@@ -186,6 +186,19 @@ Automation_Architecture/
 - [ ] **Step 2–4:** FAIL → implement → PASS.
 - [ ] **Step 5: Commit** `feat(orchestrator): workspace init and state machine`.
 
+### Task 6b: Owner literals (added 2026-11-22, controller ruling)
+
+**Files:**
+- Modify: `P/skills/af-standards-core/scripts/{validate_contract.py,leak_check.py}`, their tests, `P/skills/af-standards-core/references/contracts.md`, `…/references/core-rules.md`
+
+**Interfaces:**
+- Consumes: spec 7.4 "Owner literals"; `afcore.is_dynamic_id`.
+- Produces: `validate_stepdoc` accepts optional top-level `owner_literals: list[str]` and reports `V15` (error) for an entry that is not a string, is empty, is longer than 40 chars, contains a digit or `@`, or `is_dynamic_id`. `leak_check.scan(project_root, values, owner_literals: frozenset[str] = frozenset())` drops values exactly equal to an owner literal. The CLI reads `owner_literals` from `<root>/02-Design/step-document.json` when that file exists and is valid; when it is invalid, no literals apply and the CLI prints `LK3 warn <path>: step document invalid, owner literals ignored`.
+
+- [ ] **Step 1: Failing tests:** `test_v15_owner_literal_rules` (digit, `@`, 41 chars, dynamic id, non-string each flagged; `"Sign Out"` clean); `test_owner_literal_exact_match_excluded` (raw link text "Sign Out" collected, owner literal "Sign Out", stepdoc contains it → no LK1); `test_owner_literal_near_match_still_flagged` ("Sign Out Now" in output still LK1 when it is a collected value); `test_invalid_stepdoc_ignores_literals` (LK3 warn, LK1 still raised).
+- [ ] **Step 2–4:** FAIL → implement → PASS. Document `V15`, `LK3` and owner literals in contracts.md and core-rules.md (rule 3 bullet: owner literals are the only way a link word passes the leak check).
+- [ ] **Step 5: Commit** `feat(core): owner literals in step document and leak check`.
+
 ---
 
 ## Milestone 3 — Intake (`af-intake`)

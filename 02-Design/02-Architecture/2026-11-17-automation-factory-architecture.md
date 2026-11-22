@@ -298,6 +298,12 @@ extract_table, download, upload, api_call, db_query, file_op, mail_read, mail_se
   XPath (`/html/body/...`) is allowed only as the last strategy.
 - `value` never holds a literal recorded value: only `${parameter}`, `${parameter.field}`, `${output_name}`, or an
   invented constant the owner approved (marked `"literal": true`).
+- **Owner literals** (top-level `"owner_literals": ["Sign Out", "Logout"]`, optional): fixed UI words the owner
+  approved, typically link texts that intake had to parameterize (section 12). Only the owner adds an entry, at a
+  gate; af-requirements then rewrites the parameterized strategy with the literal word and removes the parameter.
+  Each entry is ≤ 40 chars, has no digit and no `@`, and is not `is_dynamic_id` (`validate_contract.py` `V15`).
+  `leak_check.py` treats a collected value that **exactly** equals an owner literal as not recorded data; anything
+  else (a longer string containing it, a near match) is still checked.
 
 ### 7.5 `requirements.md`
 
