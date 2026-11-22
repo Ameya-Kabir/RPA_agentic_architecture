@@ -157,8 +157,14 @@ carry no page-boundary events.
    actions begin with (or contain) the full action-signature sequence of an earlier module, that run is replaced by
    `call <earlier module>`. Example: `LoginToPatientInformation` becomes `call MOD_login`, `call MOD_otp`, then its
    own remaining steps. Sequences are compared on signatures, never on values.
-4. **Near-duplicates.** Two files whose signature sequences are ≥ 80 % equal (e.g. `Sort` and `Sort_NEW`) are both
-   kept. Intake raises a `Q-` asking which one is current, and does not guess.
+4. **Near-duplicates.** Two files whose signature sequences are ≥ 60 % equal, **or** whose file stems differ only by
+   a suffix (`_new`, `_old`, `_copy`, `_v<n>`, a 6–8 digit date; case-insensitive), are both kept. Example:
+   `Sort` / `Sort_NEW`. Intake raises a `Q-` asking which one is current, and does not guess. Asking costs the
+   owner one answer; a wrong guess costs a wrong bot. (Lowered from 80 % on 2026-11-22: real recordings of the same
+   screen compared at 0.44–0.67.)
+6. **Parameters per recorded value.** Within a module, every strategy that carried the same recorded literal shares
+   one parameter, named after its locator (`<locator>_text`, `_2` … on a clash). The literal-to-parameter mapping
+   lives only in memory during conversion and is never written.
 5. Events with no `eventType` (value echoes) are dropped and counted in `intake-notes.md`.
 
 ### 6.2 Why one intake skill, not three
