@@ -489,11 +489,37 @@ class OwnerLiteralTests(unittest.TestCase):
         self.assertEqual(self.cli()[0], 0)
 
     def test_invalid_stepdoc_ignores_literals(self):
-        self.stepdoc(["Sign Out 9"], "Sign Out Sign Out")
+        # "Sign Out" is a valid literal but the document is invalid (V15 for "Bad 9"): none may apply.
+        self.stepdoc(["Sign Out", "Bad 9"], "Sign Out")
         code, out = self.cli()
         self.assertEqual(code, 1, out)
         self.assertIn("LK1 error", out)
         self.assertIn("LK3 warn 02-Design/step-document.json: step document invalid, owner literals ignored", out)
+
+    def test_invalid_stepdoc_bad_schema_ignores_literals(self):
+        self.write("02-Design/step-document.json", json.dumps(
+            {"schema": "wrong/1", "owner_literals": ["Sign Out"], "note": "Sign Out"}))
+        code, out = self.cli()
+        self.assertEqual(code, 1, out)
+        self.assertIn("LK1 error", out)
+        self.assertIn("LK3 warn", out)
+
+    def test_scan_ignores_invalid_literal_itself(self):
+        for bad in ("Sign Out 9", "x" * 41, "pat.x@mail.test", "deadbeef1234"):
+            self.write("a.txt", "see %s here" % bad)
+            fs = leak_check.scan(self.root, {bad}, frozenset({bad}))
+            self.assertEqual([f.code for f in fs], ["LK1"], repr(bad))
+        # non-string / empty entries are ignored without error
+        self.assertEqual([f.code for f in leak_check.scan(self.root, {"deadbeef1234"}, frozenset({"", "  ", 7}))],
+                         ["LK1"])
+
+    def test_validator_exception_becomes_lk3(self):
+        self.stepdoc(["Sign Out"], "Sign Out")
+        with mock.patch.object(leak_check.validate_contract, "validate_stepdoc", side_effect=RuntimeError("x")):
+            code, out = self.cli()
+        self.assertEqual(code, 1, out)
+        self.assertIn("LK3 warn", out)
+        self.assertIn("LK1 error", out)
 
     def test_invalid_stepdoc_lk3_only_exit_2(self):
         self.write("01-Resources/raw/j.json", json.dumps(journey(

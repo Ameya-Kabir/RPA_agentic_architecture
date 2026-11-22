@@ -116,6 +116,14 @@ def is_dynamic_id(value):
     return any(any(c.isdigit() for c in m.group(0)) for m in _HEX_RE.finditer(v))
 
 
+def is_valid_owner_literal(value):
+    """V15 rule, defined once: a non-empty string of at most 40 chars after strip(), no digit, no '@', not dynamic."""
+    if not isinstance(value, str):
+        return False
+    v = value.strip()
+    return bool(v) and len(v) <= 40 and not any(c.isdigit() for c in v) and "@" not in v         and not is_dynamic_id(v)
+
+
 def safe_step_name(step_name, tag_name):
     """The recorder's stepName when it can be trusted as a name, else None.
 

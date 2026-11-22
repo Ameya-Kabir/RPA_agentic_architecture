@@ -368,7 +368,7 @@ def scan(project_root, values, owner_literals=frozenset(), exclude=()):
 
     A value exactly equal (case-sensitive) to an owner literal is dropped; nothing else is.
     """
-    owned = frozenset(l.strip() for l in owner_literals if isinstance(l, str))
+    owned = frozenset(l.strip() for l in owner_literals if afcore.is_valid_owner_literal(l))
     ordered = sorted(v for v in values if v not in owned)
     forms = [search_forms(v) for v in ordered]
     excl = [os.path.join(project_root, "01-Resources", "raw")] + list(exclude)
@@ -414,12 +414,12 @@ def _owner_literals(project_root):
     try:
         doc = afcore.load_json(path)
         ok = not any(f.severity == "error" for f in validate_contract.validate_stepdoc(doc))
-    except (OSError, ValueError):
+    except Exception:  # noqa: BLE001 - any failure to load or validate means no literals; the scan still runs
         ok = False
     if not ok:
         return frozenset(), [Finding("LK3", "warn", shown, "step document invalid, owner literals ignored")]
     lits = doc.get("owner_literals") or []
-    return frozenset(l.strip() for l in lits), []
+    return frozenset(l.strip() for l in lits if afcore.is_valid_owner_literal(l)), []
 
 
 def check(project_root, raw_dir=None):

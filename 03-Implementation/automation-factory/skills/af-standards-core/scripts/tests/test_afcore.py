@@ -13,6 +13,12 @@ FIX = os.path.join(HERE, "fixtures")
 
 
 class AfcoreTests(unittest.TestCase):
+    def test_is_valid_owner_literal(self):
+        for ok in ("Sign Out", " Logout ", "x" * 40):
+            self.assertTrue(afcore.is_valid_owner_literal(ok), ok)
+        for bad in ("", "  ", "x" * 41, "Sign Out 2", "a@b", "deadbeef1234", 7, None):
+            self.assertFalse(afcore.is_valid_owner_literal(bad), repr(bad))
+
     def test_dump_json_atomic_on_failure(self):
         import json
         from unittest import mock

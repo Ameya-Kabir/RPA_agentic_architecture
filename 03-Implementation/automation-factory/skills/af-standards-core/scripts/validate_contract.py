@@ -217,16 +217,9 @@ def _check_owner_literals(doc):
     out = []
     for i, lit in enumerate(lits):
         path = "owner_literals[%d]" % i
-        if not isinstance(lit, str):
-            out.append(_f("V15", path, "owner literal must be a string"))
-        elif not lit.strip():
-            out.append(_f("V15", path, "owner literal must not be empty"))
-        elif len(lit) > 40:
-            out.append(_f("V15", path, "owner literal must be at most 40 characters"))
-        elif any(c.isdigit() for c in lit) or "@" in lit:
-            out.append(_f("V15", path, "owner literal must not contain a digit or '@'"))
-        elif afcore.is_dynamic_id(lit):
-            out.append(_f("V15", path, "owner literal must not be a dynamic id"))
+        if not afcore.is_valid_owner_literal(lit):
+            out.append(_f("V15", path, "owner literal must be a non-empty string of at most 40 characters "
+                                       "with no digit, no '@' and not a dynamic id"))
     return out
 
 
