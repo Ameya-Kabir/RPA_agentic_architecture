@@ -7,12 +7,14 @@ Rules (one predicate each, shared with leak_check.py so the gate and the sanitiz
 - Tags are kept. <script>/<style> elements, comments, processing instructions and CDATA are dropped; a doctype
   becomes <!DOCTYPE html>.
 - Text nodes: kept where afcore.classify_text keeps them (innermost tag), every other one becomes [text].
-- Attributes: only id, name, class, type, role, aria-*, data-*, title, placeholder, for, href, src, and only when
-  afcore.attr_literal_kind keeps the value (text-like attributes by the text rule, role/for by their rules, no
-  dynamic value); class keeps its non-dynamic tokens; href/src keep the path only (locator_rules.sanitize_url,
-  dynamic segments -> {id}, query and fragment dropped); `value` is cleared to value=""; everything else is dropped.
-- Safety net: a kept text or attribute value that still contains a value leak_check collects from the same page
-  is replaced / dropped, so the sanitized copy always passes the gate run on the raw page.
+- Attributes: only id, name, class, type, role, aria-*, title, placeholder, for, the test-hook data-* attributes
+  (afcore.TEST_HOOK_ATTRS), href and src, and only when afcore.attr_literal_kind keeps the value (text-like
+  attributes by the text rule, role/for by their rules, no dynamic value); class keeps its non-dynamic tokens;
+  href/src and `value` stay with their value cleared (=""); every other data-* and every other attribute is
+  dropped (ruling 2026-11-22: free-form data-* values and URL path slugs can carry names).
+- Safety net: a kept text, attribute value or class token that still contains a value leak_check collects from the
+  same page is replaced / dropped (counted as parity_dropped), so the sanitized copy always passes the gate run on
+  the raw page.
 Output is counts only; nothing from the page is printed. Exit 0 written, 1 refused or failed.
 """
 import argparse
@@ -22,47 +24,32 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from locator_rules import Taint, sanitize_url  # noqa: E402
+from locator_rules import Taint  # noqa: E402
 import afcore  # noqa: E402  (on sys.path via locator_rules)
 import leak_check  # noqa: E402
 
-KEEP_ATTRS = frozenset(("id", "name", "class", "type", "role", "title", "placeholder", "for", "href", "src"))
-KEEP_PREFIXES = ("aria-", "data-")
-URL_ATTRS = frozenset(("href", "src"))
+KEEP_ATTRS = frozenset(("id", "name", "class", "type", "role", "title", "placeholder", "for")) | afcore.TEST_HOOK_ATTRS
+KEEP_PREFIXES = ("aria-",)
+CLEARED_ATTRS = frozenset(("value", "href", "src"))  # kept as attribute, value always cleared
 DROP_ELEMENTS = frozenset(("script", "style"))
 TEXT_MARK = "[text]"
 _NAME_RE = re.compile(r"[a-z][a-z0-9_.:-]*")
 
 
-class _ExactTaint:
-    """Taint matched case-sensitively, as leak_check.scan matches (for sanitize_url's taint argument)."""
-
-    def __init__(self, taint):
-        self.taint = taint
-
-    def hit(self, s, exact=True):
-        return self.taint.hit(s, exact=True)
-
-
-def keep_attribute(tag, name, value, taint=None):
+def keep_attribute(tag, name, value):
     """The value to write for attribute `name` of `tag`, or None to drop it (spec 12, ruling 2026-11-22).
 
-    `value` None (a bare attribute) is treated as "". `value` attributes are always cleared to "".
+    Rules only (the parity safety net is applied by the caller). `value` None (a bare attribute) is treated as "".
     """
     v = "" if value is None else value
-    if name == "value":
+    if name in CLEARED_ATTRS:
         return ""
     if name not in KEEP_ATTRS and not name.startswith(KEEP_PREFIXES):
         return None
-    if name in URL_ATTRS:
-        url = sanitize_url(v, _ExactTaint(taint) if taint else None, relative=True)
-        return url if url and not afcore.is_dynamic_id(url) else None
     if name == "class":
-        toks = [t for t in v.split() if not afcore.is_dynamic_id(t) and not (taint and taint.hit(t, exact=True))]
+        toks = [t for t in v.split() if not afcore.is_dynamic_id(t)]
         return " ".join(toks) if toks else None
     if afcore.attr_literal_kind(name, v, tag) != "keep" or afcore.is_dynamic_id(v):
-        return None
-    if taint and taint.hit(v, exact=True):
         return None
     return v
 
@@ -73,7 +60,22 @@ class _Sanitizer(leak_check.PageParser):
     def __init__(self, taint):
         super().__init__()
         self.taint, self.out, self.skip = taint, [], 0
-        self.counts = {"text_replaced": 0, "values_cleared": 0, "scripts_dropped": 0}
+        self.counts = {"text_replaced": 0, "values_cleared": 0, "scripts_dropped": 0, "parity_dropped": 0}
+
+    def _tainted(self, s):
+        if self.taint.hit(s, exact=True):
+            self.counts["parity_dropped"] += 1
+            return True
+        return False
+
+    def _parity(self, name, kept):
+        """`kept` after the parity safety net (None when nothing is left)."""
+        if not kept:
+            return kept
+        if name == "class":
+            toks = [t for t in kept.split() if not self._tainted(t)]
+            return " ".join(toks) if toks else None
+        return None if self._tainted(kept) else kept
 
     def _tag(self, tag, attrs, close=""):
         if not _NAME_RE.fullmatch(tag):
@@ -82,7 +84,7 @@ class _Sanitizer(leak_check.PageParser):
         for k, v in attrs:
             if k in seen or not _NAME_RE.fullmatch(k or ""):
                 continue
-            kept = keep_attribute(tag, k, v, self.taint)
+            kept = self._parity(k, keep_attribute(tag, k, v))
             if kept is None:
                 continue
             seen.add(k)
@@ -119,7 +121,7 @@ class _Sanitizer(leak_check.PageParser):
             return
         if not data.strip():
             self.out.append(data)
-        elif afcore.classify_text(tag, data.strip()) == "keep" and not self.taint.hit(data, exact=True):
+        elif afcore.classify_text(tag, data.strip()) == "keep" and not self._tainted(data):
             self.out.append(htmlmod.escape(data, quote=False))
         else:
             self.counts["text_replaced"] += 1
@@ -141,8 +143,8 @@ class _Sanitizer(leak_check.PageParser):
 
 
 def sanitize_html(html):
-    """(sanitized html, counts {"text_replaced", "values_cleared", "scripts_dropped"})."""
-    html = (html or "").lstrip("﻿")
+    """(sanitized html, counts {"text_replaced", "values_cleared", "scripts_dropped", "parity_dropped"})."""
+    html = (html or "").lstrip("\ufeff")
     taint = Taint(leak_check.collect_from_html(html))
     p = _Sanitizer(taint)
     p.feed(html)
@@ -181,8 +183,7 @@ def main(argv):
     except OSError:
         print("output could not be written: %s" % os.path.basename(args.output))
         return 1
-    print("sanitized %s: text_replaced=%d values_cleared=%d scripts_dropped=%d"
-          % (name, counts["text_replaced"], counts["values_cleared"], counts["scripts_dropped"]))
+    print("sanitized %s: %s" % (name, " ".join("%s=%d" % kv for kv in counts.items())))
     return 0
 
 

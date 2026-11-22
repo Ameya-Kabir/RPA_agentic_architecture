@@ -77,32 +77,33 @@ class AttributeTests(unittest.TestCase):
         self.assertEqual(counts["values_cleared"], 2)
 
     def test_href_query_dropped(self):
+        # ruling 2026-11-22: href/src stay as attributes but their value is cleared (path slugs can carry names)
         out = san("<a href='https://portal.example.test/p/884213/view?mrn=MRN-5521&amp;t=1#tab=Notes'>x</a>"
-                  "<a href='/patients/77123/chart?x=Jane+Roe'>y</a><img src='/img/a1b2c3d4e5.png?u=Kim'>"
+                  "<a href='/patients/Jane-Roe/chart?x=Jane+Roe'>y</a><img src='/img/a1b2c3d4e5.png?u=Kim'>"
                   "<a href=\"javascript:openRow('Rowan Pike')\">z</a><a href='mailto:pat.doe@mail.example.test'>m</a>"
-                  "<a href='#top'>t</a>")
-        self.assertIn('<a href="https://portal.example.test/p/{id}/view">', out)
-        self.assertIn('<a href="/patients/{id}/chart">', out)
-        self.assertIn('<img src="/img/{id}">', out)
-        for gone in ("MRN-5521", "Notes", "Jane", "Kim", "Rowan", "pat.doe", "javascript", "mailto", "#top"):
+                  "<a href='#top'>t</a><a>u</a>")
+        self.assertEqual(out.count('<a href="">'), 5)
+        self.assertIn('<img src="">', out)
+        self.assertIn("<a>[text]</a>", out)
+        for gone in ("portal", "patients", "chart", "MRN-5521", "Notes", "Jane", "Kim", "Rowan", "pat.doe",
+                     "javascript", "mailto", "#top", "img/"):
             self.assertNotIn(gone, out)
-        self.assertEqual(out.count("<a>"), 3)
 
-    def test_safelinks_unwrapped_and_reduced(self):
+    def test_safelinks_cleared(self):
         inner = "https%3A%2F%2Fportal.example.test%2Fp%2F55421%2Fview%3Fname%3DAnn%2520Bell"
         out = san("<a href='https://nam02.safelinks.protection.outlook.com/?url=%s&amp;data=05%%7C01'>x</a>" % inner)
-        self.assertIn('href="https://portal.example.test/p/{id}/view"', out)
-        self.assertNotIn("Ann", out)
+        self.assertEqual(out, '<a href="">[text]</a>')
 
     def test_attribute_allowlist(self):
         out = san("<div id='main' style='color:red' onclick='go(1)' tabindex='0' lang='en' class='a b'>.</div>"
                   "<img alt='Jane Roe' src='/i.png'><input name='q' type='text' placeholder='Search here'"
-                  " autocomplete='off' data-kind='referral' aria-required='true' title='Kim Lee'>")
+                  " autocomplete='off' data-kind='referral' data-testid='search-box' aria-required='true'"
+                  " title='Kim Lee'>")
         self.assertIn('<div id="main" class="a b">', out)
-        self.assertIn('<img src="/i.png">', out)
-        self.assertIn('<input name="q" type="text" data-kind="referral" aria-required="true">', out)
+        self.assertIn('<img src="">', out)
+        self.assertIn('<input name="q" type="text" data-testid="search-box" aria-required="true">', out)
         for gone in ("style", "onclick", "tabindex", "lang", "alt", "Jane Roe", "Search here", "autocomplete",
-                     "Kim Lee"):
+                     "Kim Lee", "data-kind", "referral"):
             self.assertNotIn(gone, out)
 
     def test_text_like_attributes_follow_text_rule(self):
@@ -127,18 +128,31 @@ class AttributeTests(unittest.TestCase):
 
     def test_dynamic_ids_classes_and_data_dropped(self):
         out = san("<tr id='row_884213' name='fld_20260117' class='row row-884213 deadbeef42 wide'"
-                  " data-key='k-55120' data-kind='referral'>x</tr><div class='cell-99812'>y</div>")
-        self.assertIn('<tr class="row wide" data-kind="referral">', out)
+                  " data-key='k-55120' data-kind='referral' data-qa='inbox-row'>x</tr><div class='cell-99812'"
+                  " data-testid='cell_77812'>y</div>")
+        self.assertIn('<tr class="row wide" data-qa="inbox-row">', out)
         self.assertIn("<div>", out)
-        for gone in ("884213", "20260117", "deadbeef42", "55120", "99812"):
+        for gone in ("884213", "20260117", "deadbeef42", "55120", "99812", "77812", "referral", "data-key"):
+            self.assertNotIn(gone, out)
+
+    def test_only_test_hook_data_attributes_kept(self):
+        hooks = ("data-testid", "data-test", "data-test-id", "data-qa", "data-cy", "data-automation-id")
+        out = san("<button %s data-patient='Rowan Pike' data-label='Name' data-id='a'>Go</button>"
+                  % " ".join("%s='hook-%s'" % (h, chr(97 + i)) for i, h in enumerate(hooks)))
+        for i, h in enumerate(hooks):
+            self.assertIn('%s="hook-%s"' % (h, chr(97 + i)), out)
+        for gone in ("data-patient", "Rowan Pike", "data-label", "data-id"):
             self.assertNotIn(gone, out)
 
     def test_attribute_holding_replaced_text_dropped(self):
         # parity safety net: no kept value may contain a value the gate collects from the same page
-        out = san("<div role='button' id='btnApply'>Apply</div><td>Kim Lee</td><th>Kim Lee</th>")
+        out, counts = sh.sanitize_html("<div role='button' id='btnApply' class='btn Apply'>Apply</div>"
+                                       "<td>Kim Lee</td><th>Kim Lee</th>")
         self.assertNotIn("Apply", out)
         self.assertNotIn("Kim Lee", out)
-        self.assertIn('<div role="button">', out)
+        self.assertIn('<div role="button" class="btn">', out)
+        self.assertEqual(counts["parity_dropped"], 3)  # id, class token, th text: kept by the rules, not by parity
+        self.assertEqual(sh.sanitize_html("<label>User ID</label>")[1]["parity_dropped"], 0)
 
     def test_bare_and_duplicate_attributes(self):
         out = san("<input id='a' id='b' disabled name><div class='x' class='y'>z</div>")
@@ -155,6 +169,7 @@ class StructureTests(unittest.TestCase):
         for gone in ("pat.doe", "Jane Roe", "Kim", "Rowan", "<script", "<style", "<!--", ".x{}", "xml-stylesheet"):
             self.assertNotIn(gone, out)
         self.assertEqual(counts["scripts_dropped"], 2)
+        self.assertEqual(set(counts), {"text_replaced", "values_cleared", "scripts_dropped", "parity_dropped"})
         self.assertIn("<p>[text]</p>", out)
 
     def test_doctype_normalized(self):
@@ -162,13 +177,13 @@ class StructureTests(unittest.TestCase):
         self.assertTrue(out.startswith("<!DOCTYPE html><html>"))
 
     def test_malformed_html_does_not_crash(self):
-        cases = ["﻿<html><body><td>Jane Roe", "</div></div><td>Kim Lee</td></span>",
+        cases = ["\ufeff<html><body><td>Jane Roe", "</div></div><td>Kim Lee</td></span>",
                  "<table><tr><td>Rowan Pike<td>MRN-5521</table></tr>", "<div class='a' id=\"b", "<a href='/x",
-                 "<script>var a = 'Quinn Vale';", "<!-- Ivy Moss", "<<<>>> & < Zoe Hart", "", "﻿"]
+                 "<script>var a = 'Quinn Vale';", "<!-- Ivy Moss", "<<<>>> & < Zoe Hart", "", "\ufeff"]
         for html in cases:
             with self.subTest(html=html[:20]):
                 out, _ = sh.sanitize_html(html)
-                self.assertNotIn("﻿", out)
+                self.assertNotIn("\ufeff", out)
                 for v in leak_check.collect_from_html(html):
                     self.assertNotIn(v, out)
                 for name in ("Jane Roe", "Kim Lee", "Rowan Pike", "MRN-5521", "Quinn Vale", "Ivy Moss", "Zoe Hart"):
@@ -229,14 +244,17 @@ class LeakParityTests(unittest.TestCase):
         out = san(html)
         for v in ("Jane Roe", "Eli Park", "Zoe Hart", "Mia Sol", "Ann Bell", "MRN-884213", "1990-02-03",
                   "Rowan Pike", "Ivy Moss, 52 years", "patient Ivy Moss", "row_884213", "k-55120", "tok-9f8e7d6c5b",
-                  "Vale", "Search patients", "Open Jane Roe", "Received Monday", "Recent Patients"):
+                  "Vale", "Search patients", "Open Jane Roe", "Received Monday", "Recent Patients", "Kim Lee Ray",
+                  "referral"):
             self.assertIn(v, values)
             self.assertNotIn(v, out)
         for kept in ("<h1>Referral Inbox</h1>", '<label for="statusFilter">Status</label>', "<th>Patient</th>",
-                     '<th title="Sort by date">Received</th>', 'role="search"', 'data-kind="referral"',
-                     '<a href="/patients/{id}/chart">[text]</a>', '<a href="detail.asp">[text]</a>',
+                     '<th title="Sort by date">Received</th>', 'role="search"', 'data-testid="inbox-grid"',
+                     '<tr class="row" data-qa="inbox-row">', '<a href="">[text]</a>',
                      '<button type="submit" id="btnSave">Save Note</button>', 'id="btnFilter"'):
             self.assertIn(kept, out)
+        for gone in ("data-patient", "data-kind", "data-key", "data-label", "/patients/", "detail.asp", "safelinks"):
+            self.assertNotIn(gone, out)
 
 
 class CliTests(unittest.TestCase):
@@ -262,6 +280,7 @@ class CliTests(unittest.TestCase):
             data = f.read()
         self.assertFalse(data.startswith(b"\xef\xbb\xbf"))
         self.assertIn("text_replaced=", out)
+        self.assertIn("parity_dropped=", out)
         for v in leak_check.collect_from_html(read_fixture("page_login.html")):
             self.assertNotIn(v, out)
         self.assertNotIn(self.tmp, out)

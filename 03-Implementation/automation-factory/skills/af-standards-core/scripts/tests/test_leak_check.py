@@ -256,7 +256,25 @@ class CollectHtmlTests(unittest.TestCase):
         # attr_literal_kind on every value: a dynamic href / class value is collected whole as well
         self.assertEqual(got, {"Jane Roe", "Rowan Pike", "Rowan%20Pike", "Search text", "Kim Lee", "884213",
                                "MRN-5521", "row_99812", "deadbeef42", "k-12345", "cell deadbeef42 big",
-                               "https://portal.example.test/p/884213/view?mrn=MRN-5521&t=1"})
+                               "https://portal.example.test/p/884213/view?mrn=MRN-5521&t=1", "plain words"})
+
+    def test_html_data_attributes_are_data_unless_test_hook(self):
+        got = leak_check.collect_from_html(
+            "<tr data-patient='Rowan Pike' data-kind='referral' data-testid='inbox-row' data-qa='row_88213'>"
+            "<td data-cy='name-cell' data-automation-id='cell' data-test='c' data-test-id='cell-a'>x</td></tr>")
+        self.assertEqual(got, {"Rowan Pike", "referral", "row_88213"})
+
+    def test_journey_data_attributes_are_data_unless_test_hook(self):
+        got = leak_check.collect_from_journey(journey(
+            event(tagName="DIV", allPossibleXPaths=["//div[@data-kind='referral']", "//button[@data-testid='save']",
+                                                   "//tr[@data-qa='inbox-row']"]),
+            event(tagName="DIV", cssSelector="div[data-patient='Rowan Pike']"),
+            event(tagName="BUTTON", cssSelector="button[data-testid='login-btn']"),
+            event(tagName="BUTTON", cssSelector="button[data-cy='row_99812']")))
+        self.assertEqual(got, {"referral", "Rowan Pike", "row_99812"})
+        for attr in ("data-testid", "data-test", "data-test-id", "data-qa", "data-cy", "data-automation-id"):
+            self.assertTrue(leak_check.css_attr_is_stable(attr), attr)
+        self.assertFalse(leak_check.css_attr_is_stable("data-kind"))
 
     def test_html_attributes_follow_attr_literal_kind(self):
         # gate parity (ruling 2026-11-22): the same predicate as the converters, on every attribute of every element

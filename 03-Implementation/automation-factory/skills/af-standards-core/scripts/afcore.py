@@ -125,6 +125,9 @@ def is_valid_owner_literal(value):
 
 
 # Attribute literals (spec 12, ruling 2026-11-22): one predicate for the gate and the converters.
+# Test-hook data-* attributes (ruling 2026-11-22): the only data-* attributes a locator may use; any other data-*
+# value is recorded data (free-form data-* values can carry names).
+TEST_HOOK_ATTRS = frozenset(("data-testid", "data-test", "data-test-id", "data-qa", "data-cy", "data-automation-id"))
 TEXT_ATTRS = frozenset(("title", "alt", "placeholder", "aria-label", "aria-valuetext", "aria-description",
                         "aria-placeholder", "aria-roledescription"))
 # WAI-ARIA 1.2 non-abstract roles.
@@ -143,10 +146,13 @@ def attr_literal_kind(attr, value, tag):
 
     @value is always data; any dynamic value is data; text-like attributes (TEXT_ATTRS) follow classify_text with
     `tag`; @role is kept only when every whitespace-separated token is an ARIA_ROLES token (case-insensitive);
-    @for only when it looks like an element id (no whitespace). Other attributes: data only when dynamic.
+    @for only when it looks like an element id (no whitespace); a data-* attribute only when it is a test hook
+    (TEST_HOOK_ATTRS). Other attributes: data only when dynamic.
     """
     a, v = (attr or "").lower(), value if isinstance(value, str) else ""
     if a == "value" or is_dynamic_id(v):
+        return "data"
+    if a.startswith("data-") and a not in TEST_HOOK_ATTRS:
         return "data"
     if a in TEXT_ATTRS:
         return "keep" if classify_text(tag, v) == "keep" else "data"

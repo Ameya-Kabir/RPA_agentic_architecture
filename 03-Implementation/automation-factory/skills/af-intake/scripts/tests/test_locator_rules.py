@@ -62,17 +62,18 @@ class LocatorRulesTests(unittest.TestCase):
         self.assertEqual(lr.sanitize_url("https://h.example.test/p/48213;s=1/v?q=1#f"),
                          "https://h.example.test/p/{id}/v")
 
-    def test_sanitize_url_relative(self):
-        # page URLs need scheme + host; HTML href/src may be relative (path only, same segment rules)
-        self.assertEqual(lr.sanitize_url("/patients/77123/chart?mrn=1#x"), "")
-        self.assertEqual(lr.sanitize_url("/patients/77123/chart?mrn=1#x", relative=True), "/patients/{id}/chart")
-        self.assertEqual(lr.sanitize_url("view.asp;jsessionid=AB12CD?id=9", relative=True), "view.asp")
-        self.assertEqual(lr.sanitize_url("//cdn.example.test/a/deadbeef42.js", relative=True),
-                         "//cdn.example.test/a/{id}")
-        for bad in ("javascript:openRow('Jane Roe')", "mailto:pat.doe@mail.example.test", "#top", "?page=2",
-                    "data:image/png;base64,AAAA", ""):
-            self.assertEqual(lr.sanitize_url(bad, relative=True), "", bad)
-        self.assertEqual(lr.sanitize_url("/a/Jane Roe/b", lr.Taint({"Jane Roe"}), relative=True), "/a/{id}/b")
+    def test_test_hook_attributes_allowed_other_data_dropped(self):
+        # ruling 2026-11-22: test-hook data-* attributes are locator attributes, any other data-* literal is data
+        self.assertTrue(lr.css_ok("button[data-testid='login-btn']", "button"))
+        self.assertTrue(lr.css_ok("tr[data-qa=inbox-row]", "tr"))
+        self.assertFalse(lr.css_ok("tr[data-qa='row_88213']", "tr"))
+        self.assertFalse(lr.css_ok("div[data-kind='referral']", "div"))
+        st, _ = lr.rank_strategies({"tagName": "BUTTON", "allPossibleXPaths": [
+            "//button[@data-testid='login-btn']", "//div[@data-kind='referral']//button",
+            "//button[@data-cy='row_99812']"]}, set())
+        self.assertEqual(st, [{"by": "xpath", "value": "//button[@data-testid='login-btn']"}])
+        s, _ = lr.parameterize_text({"by": "xpath", "value": "//div[@data-patient='Rowan Pike']"}, "div", set())
+        self.assertIsNone(s)
 
 
 if __name__ == "__main__":

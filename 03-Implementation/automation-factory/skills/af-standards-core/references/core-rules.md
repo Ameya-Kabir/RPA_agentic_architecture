@@ -97,10 +97,15 @@ Sanitizers and `leak_check.py` both call these; nothing re-implements them.
 
 ### HTML sanitizing (`sanitize_html.py`)
 
-Keep tags and the attributes locators use (`id, name, class, type, role, aria-*, data-*, title, placeholder,
-for`, `href`/`src` path only); clear `value` attributes; drop `id`/`class` tokens/`data-*` values that
-`is_dynamic_id`; keep text only where `classify_text` keeps it, replace every other text node with `[text]`;
-drop `<script>` bodies and comments.
+Keep tags and the attributes locators use (`id, name, class, type, role, aria-*, title, placeholder, for`, the
+test-hook attributes `data-testid, data-test, data-test-id, data-qa, data-cy, data-automation-id`
+(`afcore.TEST_HOOK_ATTRS`), and `href`/`src` with their value cleared); clear `value` attributes; every kept value
+must pass `afcore.attr_literal_kind` as "keep"; drop `id`/`class` tokens/test-hook values that `is_dynamic_id`;
+drop every other `data-*` attribute (its value is recorded data); keep text only where `classify_text` keeps it,
+replace every other text node with `[text]`; drop `<script>`/`<style>` bodies and comments. Free-form `data-*`
+values and URL path slugs can carry names; journeys, not captured HTML, supply href-based locators. The same
+test-hook names are locator attributes on the journey side (XPath/CSS allowlist, the gate's stable set); any other
+`data-*` literal is data there too.
 
 ### What `leak_check.py` collects from `01-Resources/raw/` (or `--raw`)
 
@@ -111,7 +116,8 @@ drop `<script>` bodies and comments.
   and its own query values collected) and dynamic URL path / route-fragment segments.
 - HTML: text nodes `classify_text` replaces (also whitespace-collapsed); every attribute value
   `afcore.attr_literal_kind` calls data (`value`, text-like attributes the text rule replaces, `role`/`for` values
-  that fail their rule, any dynamic value); `href`/`src` query/fragment values and dynamic path segments; dynamic
+  that fail their rule, every `data-*` that is not a test hook, any dynamic value); `href`/`src` query/fragment
+  values and dynamic path segments; dynamic
   `id`/`name`/class/`data-*` tokens. `sanitize_html.py` uses the same parser and predicates, so a sanitized page
   always passes the gate run on its raw page.
 - Values of ≥ 4 chars (not `true/false/null/none`) are searched in every other text file of the project, raw and

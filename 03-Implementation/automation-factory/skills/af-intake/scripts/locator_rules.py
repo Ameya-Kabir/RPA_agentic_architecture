@@ -15,9 +15,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import afcore  # noqa: E402
 import leak_check  # noqa: E402
 
-STABLE_ATTRS = frozenset(("placeholder", "name", "id", "title", "type", "alt", "value", "for", "role"))
+# Test-hook data-* attributes are locator attributes (ruling 2026-11-22); any other data-* literal is data.
+STABLE_ATTRS = frozenset(("placeholder", "name", "id", "title", "type", "alt", "value", "for",
+                          "role")) | afcore.TEST_HOOK_ATTRS
 # CSS: the XPath allowlist without text-like/data attributes (the gate's stable set, leak_check.css_attr_is_stable).
-CSS_ATTRS = frozenset(("id", "name", "type", "for", "role"))
+CSS_ATTRS = frozenset(("id", "name", "type", "for", "role")) | afcore.TEST_HOOK_ATTRS
 CSS_BRACKET_RE = re.compile(r"\[[^\]]*\]")
 CSS_FUNC_OK_RE = re.compile(r":(?:not|nth-child)$")
 ATTR_RE = re.compile(r"@([\w:.-]+)")
@@ -280,12 +282,10 @@ def frames_of(action, taint=None):
 
 # ------------------------------------------------------------------ URLs
 
-def sanitize_url(url, taint=None, _depth=0, relative=False):
+def sanitize_url(url, taint=None, _depth=0):
     """Scheme + host + path; matrix parameters (;...) removed; dynamic (or recorded) path segments -> {id};
     Safe Links unwrapped; '' if unusable.
 
-    `relative=True` (HTML href/src) also accepts a URL without a scheme: a path (or //host/path) reduced by the
-    same segment rules; a scheme without a host (javascript:, mailto:, data:) and an empty path stay ''.
     When the result still contains a recorded string (a Safe Links or return-url value is a whole URL), path
     segments are replaced by {id} from the end until it does not; if even scheme + host does, ''.
     """
@@ -297,13 +297,8 @@ def sanitize_url(url, taint=None, _depth=0, relative=False):
     sl = leak_check.SAFELINKS_HOST
     if host == sl or host.endswith("." + sl):
         inner = [v for k, v in urllib.parse.parse_qsl(p.query) if k.lower() == "url"]
-        return sanitize_url(inner[0], taint, _depth + 1, relative) if inner and _depth < 3 else ""
-    netloc = ("[%s]" % host if ":" in host else host) + (":%d" % port if port else "")
-    if p.scheme and host:
-        prefix = "%s://%s" % (p.scheme.lower(), netloc)
-    elif relative and not p.scheme and (host or not p.netloc) and p.path:
-        prefix = "//" + netloc if host else ""
-    else:
+        return sanitize_url(inner[0], taint, _depth + 1) if inner and _depth < 3 else ""
+    if not p.scheme or not host:
         return ""
     segs = []
     for seg in p.path.split("/"):
@@ -311,11 +306,12 @@ def sanitize_url(url, taint=None, _depth=0, relative=False):
         dec = urllib.parse.unquote(seg)
         bad = afcore.is_dynamic_id(seg) or afcore.is_dynamic_id(dec) or "@" in dec or (taint and taint.hit(dec))
         segs.append("{id}" if seg and bad else seg)
-    out = prefix + "/".join(segs)
+    netloc = ("[%s]" % host if ":" in host else host) + (":%d" % port if port else "")
+    out = "%s://%s%s" % (p.scheme.lower(), netloc, "/".join(segs))
     for i in range(len(segs) - 1, -1, -1):
         if not (taint and taint.hit(out)):
             return out
         if segs[i] and segs[i] != "{id}":
             segs[i] = "{id}"
-            out = prefix + "/".join(segs)
-    return "" if (taint and taint.hit(out)) or not out else out
+            out = "%s://%s%s" % (p.scheme.lower(), netloc, "/".join(segs))
+    return "" if taint and taint.hit(out) else out

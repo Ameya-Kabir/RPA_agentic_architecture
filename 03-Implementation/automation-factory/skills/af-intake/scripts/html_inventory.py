@@ -6,11 +6,13 @@ Usage: python -I -B html_inventory.py <page.html> [--stepdoc <step-document.json
 
 - inventory(html): input, button, a, select, textarea, iframe, frame, table and [role=button] elements with their
   (sanitized) attributes and up to 4 suggested strategies. Suggestions follow the locator rules (locator_rules:
-  allowlist, css_ok; afcore.attr_literal_kind on every literal): no recorded data is ever proposed, link text is
-  always the parameter ${link_text}, frames also get their index.
+  allowlist, css_ok; afcore.attr_literal_kind on every literal): no recorded data is ever proposed, a test-hook
+  data-* attribute becomes a CSS strategy, link text is always the parameter ${link_text}, frames also get their
+  index. href/src values are cleared by the sanitizer, so no strategy uses them.
 - check_locators(stepdoc, html, module_id): HL1 warn when none of a locator's checkable strategies matches an
   element (a ${param} value matches any element that has the attribute); HL2 info for a strategy locmatch cannot
-  parse; HL0 error for an unknown module or an undefined locator.
+  parse; HL0 error for an unknown module or an undefined locator. Frames are not followed: the page given is the
+  only document checked, so check each frame's own captured (sanitized) document separately.
 Both always work on sanitize_html(html), so even a raw page yields only sanitized attributes.
 The CLI refuses a page that is not under a `sanitized/` folder unless --allow-raw is given, and then prints counts
 only. Exit codes: afcore.report (0 clean, 1 error, 2 warnings only); 1 when refused or unreadable.
@@ -127,6 +129,9 @@ def _xp(tag, attr, value):
 def suggest(tag, attrs, text="", frame_index=None, taint=None):
     """Up to 4 strategies, most specific first; a frame's index always last."""
     cands = [{"by": f, "value": attrs[f]} for f in ("id", "name") if attrs.get(f)]
+    hook = next((a for a in sorted(afcore.TEST_HOOK_ATTRS) if attrs.get(a)), None)
+    if hook and "'" not in attrs[hook]:
+        cands.append({"by": "css", "value": "%s[%s='%s']" % (tag, hook, attrs[hook])})
     cands.append(next((_xp(tag, a, attrs[a]) for a in LABEL_ATTRS if attrs.get(a)), None))
     button_like = tag == "button" or _role_button(attrs)
     if _role_button(attrs):
@@ -244,7 +249,10 @@ def _exit_code(findings):
 
 
 def main(argv):
-    ap = argparse.ArgumentParser(prog="html_inventory.py")
+    ap = argparse.ArgumentParser(
+        prog="html_inventory.py",
+        description="Inventory and locator check of a sanitized page. Frames are not followed: check each "
+                    "frame's own captured (sanitized) document with its own run.")
     ap.add_argument("html")
     ap.add_argument("--stepdoc")
     ap.add_argument("--module")

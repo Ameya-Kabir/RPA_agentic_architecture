@@ -156,6 +156,18 @@ class AfcoreTests(unittest.TestCase):
         self.assertEqual(k("id", "row_48213", "td"), "data")
         self.assertEqual(k("ROLE", "Button", "div"), "keep")
 
+    def test_attr_literal_kind_data_attributes(self):
+        # ruling 2026-11-22: only test-hook data-* attributes are locator attributes; any other data-* is data
+        k = afcore.attr_literal_kind
+        self.assertEqual(afcore.TEST_HOOK_ATTRS, frozenset((
+            "data-testid", "data-test", "data-test-id", "data-qa", "data-cy", "data-automation-id")))
+        for attr in afcore.TEST_HOOK_ATTRS:
+            self.assertEqual(k(attr, "login-btn", "button"), "keep", attr)
+            self.assertEqual(k(attr, "row-48213", "tr"), "data", attr)
+        self.assertEqual(k("DATA-TESTID", "save", "button"), "keep")
+        for attr in ("data-kind", "data-patient", "data-key", "data-label", "data-"):
+            self.assertEqual(k(attr, "referral", "div"), "data", attr)
+
     def test_param_re(self):
         self.assertEqual(afcore.PARAM_RE.findall("a ${x_1.user} ${y}"), ["x_1", "y"])
 

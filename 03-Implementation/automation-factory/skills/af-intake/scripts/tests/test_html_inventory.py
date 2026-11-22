@@ -69,6 +69,14 @@ class InventoryTests(unittest.TestCase):
         save = by_attr(inv, "id", "btnSave")
         self.assertIn({"by": "xpath", "value": "//button[text()='Save Note']"}, save["suggested"])
         self.assertFalse(any(e["attrs"].get("role") == "search" for e in inv))  # not interactive
+        self.assertEqual(table["suggested"][1], {"by": "css", "value": "table[data-testid='inbox-grid']"})
+
+    def test_test_hook_suggested_other_data_never(self):
+        inv = hi.inventory("<button data-qa='save-note' data-kind='referral' class='b'>Save</button>"
+                           "<a data-cy='open_77812' href='/p/x'>Kim Lee</a>")
+        self.assertEqual(inv[0]["suggested"][0], {"by": "css", "value": "button[data-qa='save-note']"})
+        self.assertNotIn("referral", json.dumps(inv))
+        self.assertEqual(inv[1]["attrs"], {"href": ""})
 
     def test_link_text_is_a_parameter(self):
         inv = hi.inventory(sanitized("page_table.html"))
@@ -116,7 +124,7 @@ class InventoryTests(unittest.TestCase):
         self.assertNotIn("a=b", json.dumps([e["suggested"] for e in inv]))
 
     def test_malformed_html_does_not_crash(self):
-        for html in ("﻿<input id='a'", "</div><button>Go", "<table><tr><td><a href='/x'>y", "", "<<>>"):
+        for html in ("\ufeff<input id='a'", "</div><button>Go", "<table><tr><td><a href='/x'>y", "", "<<>>"):
             hi.inventory(html)
             hi.check_locators(stepdoc({}, []), html, "MOD_login")
 
@@ -235,7 +243,7 @@ class CliTests(unittest.TestCase):
         p = self.write("01-Resources/sanitized/login.html", sanitized("page_login.html"))
         doc = stepdoc({"LOC_gone": {"strategies": [{"by": "id", "value": "NoSuchField"}]}},
                       [{"id": "MOD_login.S010", "action": "click", "locator": "LOC_gone"}])
-        sd = self.write("02-Design/step-document.json", "﻿" + json.dumps(doc))
+        sd = self.write("02-Design/step-document.json", "\ufeff" + json.dumps(doc))
         code, out = self.run_cli(p, "--stepdoc", sd, "--module", "MOD_login")
         self.assertEqual(code, 2, out)
         self.assertIn("HL1 warn locators.LOC_gone:", out)

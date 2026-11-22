@@ -13,7 +13,8 @@ Collects recorded values (spec section 12) from raw inputs (default <root>/01-Re
   safe_step_name rejects; URL query/fragment values (decoded and raw, Safe Links unwrapped) and dynamic path /
   route-fragment segments. Attribute literals use afcore.attr_literal_kind (@role, @for, text-like aria-*);
 - HTML: replaced text nodes (also whitespace-collapsed); every attribute value afcore.attr_literal_kind calls
-  data (`value`, text-like attributes the text rule replaces, @role / @for failing their rule, any dynamic value);
+  data (`value`, text-like attributes the text rule replaces, @role / @for failing their rule, every data-* that
+  is not a test hook (afcore.TEST_HOOK_ATTRS), any dynamic value);
   href/src URL values (query/fragment values, dynamic path segments); dynamic id / name / class / data-* tokens.
 Values shorter than 4 chars and true/false/null/none are ignored. Then every text file of the project (outside
 raw/target/.git/node_modules/.venv/__pycache__) is searched for each value, raw or JSON/HTML/XML/URL-escaped.
@@ -54,8 +55,8 @@ _URL_ATTRS = frozenset(("href", "src"))
 _TOKEN_ATTRS = frozenset(("id", "name", "class"))  # dynamic whitespace-separated tokens collected
 SAFELINKS_HOST = "safelinks.protection.outlook.com"
 _SAFELINKS_HOST = SAFELINKS_HOST
-# The same set XPath strategies may use (spec 12), and aria-*.
-_CSS_STABLE_ATTRS = frozenset(("id", "name", "type", "placeholder", "title", "for", "role"))
+# The same set XPath strategies may use (spec 12), the test-hook data-* attributes, and aria-*.
+_CSS_STABLE_ATTRS = frozenset(("id", "name", "type", "placeholder", "title", "for", "role")) | afcore.TEST_HOOK_ATTRS
 _CSS_STRUCTURAL_PSEUDO = frozenset(("not", "nth-child"))
 _CSS_PSEUDO_RE = re.compile(r":(-?[\w-]+)\(")
 _CSS_ATTR_RE = re.compile(r"""\[\s*([\w:-]+)\s*(?:[~|^$*]?=\s*(?:'([^']*)'|"([^"]*)"|([^\]\s'"]+)))?\s*[iIsS]?\s*\]""")
@@ -174,7 +175,7 @@ def css_tokens(css):
 
 def css_attr_is_stable(attr):
     """Stable locator attributes of a CSS selector (spec 12): id, name, type, placeholder, title, for, role,
-    aria-* (the XPath set)."""
+    the test-hook data-* attributes (afcore.TEST_HOOK_ATTRS), aria-* (the XPath set)."""
     return attr in _CSS_STABLE_ATTRS or attr.startswith("aria-")
 
 
