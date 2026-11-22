@@ -39,6 +39,17 @@ def strategies(doc):
     return [s for loc in doc["locators"].values() for s in loc["strategies"] + loc["frames"]]
 
 
+def near_qs(doc):
+    return [q for q in doc["open_questions"] if "which one is current" in q["text"]]
+
+
+def headers(*cols):
+    """A synthetic journey of header clicks (keep-tag text, so the XPaths stay as recorded)."""
+    return {"URL": "", "actions": [
+        {"eventType": "Web Click", "tagName": "TH", "xPath": "//th[text()='%s']" % c,
+         "absXPath": "html/body/table/thead/tr/th[%d]" % (i + 1)} for i, c in enumerate(cols)]}
+
+
 class Tmp(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="j2s[x] ")
@@ -210,13 +221,38 @@ class StrategyTests(unittest.TestCase):
                          (None, None))
         doc, _ = build("journey_read_values.json")
         ps = {p["name"]: p for p in doc["process"]["parameters"]}
-        self.assertEqual(ps["row_key"], {"name": "row_key", "type": "string", "required": False, "secret": False,
-                                         "description": "row selector value"})
-        self.assertIn("link_text", ps)
+        self.assertEqual(ps["td_1_text"], {"name": "td_1_text", "type": "string", "required": False,
+                                           "secret": False, "description": "row selector value"})
+        self.assertIn("lnk_patient_text", ps)
         vals = [s["value"] for s in strategies(doc)]
-        self.assertIn("//td[contains(text(),'${row_key}')]", vals)
-        self.assertIn("//a[text()='${link_text}']", vals)
-        self.assertIn("//a[@title='${link_text}']", vals)
+        self.assertIn("//td[contains(text(),'${td_1_text}')]", vals)
+        self.assertIn("//a[text()='${lnk_patient_text}']", vals)
+        self.assertIn("//a[@title='${lnk_patient_text}']", vals)
+        self.assertEqual(errors(doc), [])
+
+    def test_same_literal_shares_one_parameter(self):
+        cell = {"eventType": "Web Click", "tagName": "TD", "absXPath": "html/body/table/tr[2]/td[1]",
+                "xPath": "//td[text()='Ann Bell']", "allPossibleXPaths": ["//td[contains(text(),'Ann Bell')]"]}
+        head = {"eventType": "Web Get Value", "tagName": "SPAN", "id": "hdrName", "value": "Ann Bell",
+                "xPath": "//span[@id='hdrName']", "allPossibleXPaths": ["//span[contains(text(),'Ann Bell')]"],
+                "absXPath": "html/body/div[1]/span"}
+        doc, notes = j2s.build_stepdoc_from_journeys([("rows.json", {"URL": "", "actions": [cell, head]})], "Demo")
+        text_params = [p["name"] for p in doc["process"]["parameters"] if p["name"].endswith("_text")]
+        self.assertEqual(text_params, ["td_1_text"])
+        refs = [r for s in strategies(doc) for r in j2s.afcore.PARAM_RE.findall(s["value"])]
+        self.assertEqual(refs, ["td_1_text"] * 3)  # two strategies of the cell, one of the header
+        self.assertNotIn("Ann Bell", json.dumps(doc) + notes)  # the mapping itself is never written
+        self.assertEqual(errors(doc), [])
+
+    def test_parameter_named_after_locator(self):
+        j = j2s.load_journey(fx("journey_read_values.json"))
+        doc, _ = j2s.build_stepdoc_from_journeys([("r.json", j)], "Demo")
+        self.assertEqual(doc["locators"]["LOC_lnk_patient"]["strategies"][1]["value"],
+                         "//a[text()='${lnk_patient_text}']")
+        # a clash gets _2
+        doc, _ = j2s.build_stepdoc_from_journeys([("r.json", j)], "Demo", reserved={"lnk_patient_text"})
+        self.assertEqual(doc["locators"]["LOC_lnk_patient"]["strategies"][1]["value"],
+                         "//a[text()='${lnk_patient_text_2}']")
         self.assertEqual(errors(doc), [])
 
     def test_label_text_predicate_kept(self):
@@ -280,7 +316,7 @@ class OverlapTests(unittest.TestCase):
 
     def test_near_duplicate_raises_question(self):
         doc, notes = build("journey_sort.json", "journey_sort_new.json")
-        qs = [q for q in doc["open_questions"] if "nearly the same" in q["text"]]
+        qs = near_qs(doc)
         self.assertEqual(len(qs), 1)
         self.assertTrue(qs[0]["text"].startswith("MOD_journey_sort and MOD_journey_sort_new"))
         self.assertTrue(qs[0]["blocking"])
@@ -288,7 +324,40 @@ class OverlapTests(unittest.TestCase):
         pairs = j2s.near_duplicates(doc["modules"])  # signatures stripped from the output
         self.assertEqual(pairs, [])
         far, _ = build("journey_sort.json", "journey_login.json")
-        self.assertFalse([q for q in far["open_questions"] if "nearly the same" in q["text"]])
+        self.assertFalse(near_qs(far))
+
+    def test_near_duplicate_by_ratio_0_6(self):
+        self.assertEqual(j2s.NEAR_DUP_RATIO, 0.6)
+        a = headers("Name", "Date", "Status", "Type", "Owner", "Size")
+        b = headers("Name", "Date", "Status", "Type", "Rank", "Zone")  # 8/12 = 0.67: below 0.8, above 0.6
+        doc, _ = j2s.build_stepdoc_from_journeys([("alpha.json", a), ("beta.json", b)], "Demo")
+        qs = near_qs(doc)
+        self.assertEqual(len(qs), 1)
+        self.assertIn("67% equal", qs[0]["text"])
+
+    def test_near_duplicate_by_suffix(self):
+        a = headers("Name", "Date", "Status")
+        b = headers("Rank", "Zone", "Kind", "Area")  # nothing in common
+        for other in ("Sort_NEW.json", "sort-old.json", "Sort_copy.json", "Sort_v2.json"):
+            doc, _ = j2s.build_stepdoc_from_journeys([("Sort.json", a), (other, b)], "Demo")
+            qs = near_qs(doc)
+            self.assertEqual(len(qs), 1, other)
+            self.assertIn("names differ only by a suffix", qs[0]["text"])
+
+    def test_near_duplicate_by_date_suffix(self):
+        a, b = headers("Name", "Date"), headers("Rank", "Zone", "Kind")
+        for other in ("Report_14042026.json", "Report_260414.json", "report 2026041.json"):
+            doc, _ = j2s.build_stepdoc_from_journeys([("Report.json", a), (other, b)], "Demo")
+            self.assertEqual(len(near_qs(doc)), 1, other)
+        doc, _ = j2s.build_stepdoc_from_journeys([("Report.json", a), ("Report_12345.json", b)], "Demo")
+        self.assertEqual(near_qs(doc), [])  # 5 digits is not a date
+
+    def test_unrelated_files_no_question(self):
+        a, b = headers("Name", "Date", "Status"), headers("Rank", "Zone", "Kind")
+        for x, y in (("alpha.json", "beta.json"), ("Sort.json", "Sorting.json"), ("Login.json", "Login_flow.json"),
+                     ("Sort_new.json", "Report_new.json")):
+            doc, _ = j2s.build_stepdoc_from_journeys([(x, a), (y, b)], "Demo")
+            self.assertEqual(near_qs(doc), [], (x, y))
 
     def test_signature_stable_under_extra_xpaths(self):
         # recorders list a varying number of allPossibleXPaths: the signature prefers the primary fields

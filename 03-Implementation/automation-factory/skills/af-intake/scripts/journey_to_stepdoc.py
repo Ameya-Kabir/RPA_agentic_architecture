@@ -40,6 +40,8 @@ ROW_PARAM = {"type": "string", "required": False, "secret": False, "description"
 MIN_TAINT = 4
 MAX_STRATEGIES = 4
 MAX_STEPS = 99
+NEAR_DUP_RATIO = 0.6  # spec 6.1.4 (lowered from 0.8 on 2026-11-22)
+STEM_SUFFIX_RE = re.compile(r"(?i)[ _.-](?:new|old|copy|v\d+|\d{6,8})$")
 SIG_FIELDS = ("id", "name", "xPath", "cssSelector", "absXPath")
 
 
@@ -204,10 +206,11 @@ def _anchored(xpath):
     return bool(ANCHOR_RE.search(LIT_RE.sub("''", xpath)))
 
 
-def parameterize_text(strategy, tag, used, names=None):
+def parameterize_text(strategy, tag, used, names=None, base=None):
     """Keep, parameterize or drop an XPath strategy by its predicate literals (spec section 12, ruling 1).
 
-    Returns (strategy or None, new step input or None). `names` (literal -> name) shares a name per action.
+    Returns (strategy or None, new step input or None). `names` (literal -> name, in memory only) shares one
+    parameter per recorded literal; a new name is `base` (default row_key / link_text), suffixed on a clash.
     """
     if strategy.get("by") != "xpath":
         return strategy, None
@@ -228,7 +231,7 @@ def parameterize_text(strategy, tag, used, names=None):
     if len(replace) > 1:
         return None, None
     lit, ptag = replace[0]
-    name = (names or {}).get(lit) or _unique("link_text" if ptag == "a" else "row_key", used)
+    name = (names or {}).get(lit) or _unique(base or ("link_text" if ptag == "a" else "row_key"), used)
     new = x.replace("'%s'" % lit, "'${%s}'" % name).replace('"%s"' % lit, '"${%s}"' % name)
     if lit in new or (not kept and not _anchored(new)):  # not replaced in place (unterminated): fail closed
         return None, None
@@ -251,9 +254,10 @@ def _xpath_rank(item):
     return (len(ATTR_RE.findall(bare)) != 2, not re.search(r"(?:^|/)form\b", bare), i)
 
 
-def rank_strategies(action, used, taint=None, stats=None):
+def rank_strategies(action, used, taint=None, stats=None, names=None, base=None):
     """Up to 4 strategies, most stable first, absolute XPath last; and the new step inputs they need."""
-    tag, names, cands = _tag(action), {}, []
+    tag, cands = _tag(action), []
+    names = {} if names is None else names
     for f in ("id", "name"):
         v = _str(action.get(f))
         if v and not afcore.is_dynamic_id(v) and not re.search(r"[@\s]", v):
@@ -272,7 +276,7 @@ def rank_strategies(action, used, taint=None, stats=None):
     out, abs_s = [], None
     for s in cands + ([{"by": "xpath", "value": absx, "abs": True}] if absx.startswith("/") else []):
         is_abs = s.pop("abs", False)
-        s2, _ = parameterize_text(s, tag, used, names)
+        s2, _ = parameterize_text(s, tag, used, names, base)
         if s2 is None or (taint is not None and taint.hit(s2["value"])):
             if stats is not None:
                 stats["dropped"] += 1
@@ -434,23 +438,28 @@ def journey_to_module(journey, module_id, source, used, taint=None):
     kept, drops = clean_actions(actions)
     drops.update(parameterized=0, dropped=0, custom=0)
     locators, params, steps, outputs, by_key = {}, [], [], [], {}
+    lit_names, row_params = {}, set()  # spec 6.1.5: recorded literal -> one parameter; in memory, never written
     for a in kept:
         kind = EVENT_MAP.get(a.get("eventType"), "custom")
         frames = frames_of(a, taint)
-        strategies, new_inputs = rank_strategies(a, used, taint, drops)
-        step, lid, name = {"id": "", "action": kind}, None, None
+        name = placeholder_name(a, used, taint)  # the locator's short name; new literals become <name>_text
+        strategies, new_inputs = rank_strategies(a, used, taint, drops, lit_names, name + "_text")
+        step, lid, fresh = {"id": "", "action": kind}, None, True
         if strategies:
             key = json.dumps([frames, strategies], sort_keys=True)
             lid = by_key.get(key)
             if lid is None:
-                name = placeholder_name(a, used, taint)
                 lid = by_key[key] = "LOC_" + name
                 locators[lid] = {"description": _describe(a, taint), "frames": frames, "strategies": strategies,
                                  "source": "journey:%s#%d" % (source, index[id(a)])}
-                params.extend(dict({"name": n}, **ROW_PARAM) for n in new_inputs)
+                params.extend(dict({"name": n}, **ROW_PARAM) for n in new_inputs if n not in row_params)
+                row_params.update(new_inputs)
+                fresh = False
             step["locator"] = lid
+        if fresh and not (strategies and kind in ("set_value", "get_value")):
+            used.discard(name)  # reused locator or no locator: the name was not needed
         if kind in ("set_value", "get_value") and strategies:
-            pname = name or placeholder_name(a, used, taint)
+            pname = name
             if kind == "set_value":
                 secret = bool(SECRET_RE.search(pname))
                 step["value"] = "${%s}" % pname
@@ -507,17 +516,25 @@ def remove_overlaps(modules):
     return modules, notes
 
 
-def near_duplicates(modules, threshold=0.8):
-    """Module pairs whose signature sequences are >= threshold equal (difflib), as (id_a, id_b, ratio)."""
+def near_duplicates(modules, threshold=NEAR_DUP_RATIO, stems=None):
+    """Spec 6.1.4: module pairs whose signature sequences are >= threshold equal (difflib), or whose file stems
+    (`stems`: module id -> stem) are suffix twins; as (id_a, id_b, ratio)."""
+    stems = stems or {}
     seqs = [(m["id"], [s["_sig"] for s in m.get("steps", []) if "_sig" in s]) for m in modules]
     out = []
     for i, (ida, a) in enumerate(seqs):
         for idb, b in seqs[i + 1:]:
-            if a and b:
-                sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
-                if sm.quick_ratio() >= threshold and sm.ratio() >= threshold:
-                    out.append((ida, idb, round(sm.ratio(), 2)))
+            twins = suffix_twins(stems.get(ida, ""), stems.get(idb, ""))
+            sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
+            if twins or (a and b and sm.quick_ratio() >= threshold and sm.ratio() >= threshold):
+                out.append((ida, idb, round(sm.ratio(), 2)))
     return out
+
+
+def suffix_twins(a, b):
+    """True when two file stems differ only by a suffix (_new, _old, _copy, _v<n>, a 6-8 digit date)."""
+    base = [STEM_SUFFIX_RE.sub("", s).lower() for s in (a, b)]
+    return bool(a and b) and a.lower() != b.lower() and base[0] == base[1]
 
 
 def _split_long(modules):
@@ -605,8 +622,9 @@ def build_stepdoc_from_journeys(items, project, manifest=None, reserved=None):
     taint = Taint(taint_values([j for _, j in items]))
     order, ask_order = _order(items, manifest, taint)
     used = {"portal_url"} | set(reserved or ())
-    modules, locators, params, rows, urls, loc_keys = [], {}, [], [], [], {}
+    modules, locators, params, rows, urls, loc_keys, stems = [], {}, [], [], [], {}, {}
     for k, (label, j, mid) in enumerate(order):
+        stems[mid] = os.path.splitext(label)[0]  # compared in memory only (suffix twins)
         label = label if not taint.hit(label, exact=True) else "journey file %d" % (k + 1)
         m, locs, ps, drops = journey_to_module(j, mid, label, used, taint)
         for lid, loc in locs.items():
@@ -625,7 +643,7 @@ def build_stepdoc_from_journeys(items, project, manifest=None, reserved=None):
             su = sanitize_url(u, taint) if isinstance(u, str) else ""
             if su and (label, su) not in urls:
                 urls.append((label, su))
-    near = near_duplicates(modules)
+    near = near_duplicates(modules, stems=stems)
     modules, overlap_notes = remove_overlaps(modules)
     if modules:
         modules[0]["steps"].insert(0, {"id": "", "action": "navigate", "value": "${portal_url}", "reqs": []})
@@ -660,8 +678,8 @@ def build_stepdoc_from_journeys(items, project, manifest=None, reserved=None):
         questions.append("Journeys were ordered %s (%s); confirm the run order or add them to journeys.json."
                          % (how, ", ".join(m["id"] for m in modules)))
     for a, b, r in near:
-        questions.append("%s and %s record nearly the same steps (%d%% equal); which one is current?"
-                         % (a, b, round(r * 100)))
+        questions.append("%s and %s may record the same journey (%s); which one is current?"
+                         % (a, b, _near_reason(a, b, r, stems)))
     oq = [{"id": "Q-%03d" % (i + 1), "text": t, "blocking": i > 0 or not ask_order}
           for i, t in enumerate(questions)]
     doc = {"schema": "af-stepdoc/1",
@@ -673,10 +691,15 @@ def build_stepdoc_from_journeys(items, project, manifest=None, reserved=None):
                                    for o in outputs]},
            "locators": locators, "modules": modules,
            "flow": [m["id"] for m in modules if m["id"] not in called], "open_questions": oq}
-    return doc, _notes(project, rows, urls, overlap_notes, near, modules, oq)
+    return doc, _notes(project, rows, urls, overlap_notes, near, modules, oq, stems)
 
 
-def _notes(project, rows, urls, overlaps, near, modules, oq):
+def _near_reason(a, b, r, stems):
+    twin = suffix_twins(stems.get(a, ""), stems.get(b, ""))
+    return "%d%% equal%s" % (round(r * 100), "; names differ only by a suffix" if twin else "")
+
+
+def _notes(project, rows, urls, overlaps, near, modules, oq, stems):
     L = ["# Intake notes: %s" % project, "",
          "Draft step document from recorded journeys (journey_to_stepdoc.py). Every recorded value was "
          "replaced by a parameter; nothing recorded is kept here.", "", "## Sources", "",
@@ -690,7 +713,7 @@ def _notes(project, rows, urls, overlaps, near, modules, oq):
     L += ["| %s | %d | %d |" % (mid, d["parameterized"], d["dropped"]) for _, mid, _, d in rows]
     L += ["", "## Overlaps replaced by calls", ""] + (["- " + n for n in overlaps] or ["- none"])
     L += ["", "## Near-duplicates", ""]
-    L += ["- %s / %s: %d%% equal" % (a, b, round(r * 100)) for a, b, r in near] or ["- none"]
+    L += ["- %s / %s: %s" % (a, b, _near_reason(a, b, r, stems)) for a, b, r in near] or ["- none"]
     L += ["", "## Custom steps", ""]
     L += ["- %s: %s" % (s["id"], s["description"]) for m in modules for s in m["steps"]
           if s["action"] == "custom"] or ["- none"]
