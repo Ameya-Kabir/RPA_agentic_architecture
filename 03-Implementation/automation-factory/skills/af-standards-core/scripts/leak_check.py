@@ -7,8 +7,9 @@ Collects recorded values (spec section 12) from raw inputs (default <root>/01-Re
 - journeys: `value`s; text and text-like attribute literals (text(), contains, @title, @aria-label, @alt,
   @placeholder) in xPath/allPossibleXPaths/iframeXPath that classify_text replaces; every @value literal; other
   dynamic attribute literals; the same literals in cssSelector, plus any CSS literal of a non-stable attribute
-  (not id, name, type, placeholder, title, aria-*) and dynamic CSS class/id tokens; `linkText` visible text that
-  classify_text("a", ...) replaces; dynamic id/name/className values and tokens; stepNames that safe_step_name
+  (not id, name, type, placeholder, title, for, role, aria-*), dynamic CSS class/id tokens, and quoted strings and
+  pseudo-class arguments outside brackets that classify_text replaces; `linkText` visible text (unescaped until
+  stable) that classify_text("a", ...) replaces; dynamic id/name/className values and tokens; stepNames that safe_step_name
   rejects; URL query/fragment values (decoded and raw, Safe Links unwrapped) and dynamic path / route-fragment
   segments;
 - HTML: `value` attributes, replaced text nodes (also whitespace-collapsed), replaced title/aria-label/alt/
@@ -38,6 +39,7 @@ from afcore import Finding  # noqa: E402
 
 MIN_LEN = 4
 _IGNORED = frozenset(("true", "false", "null", "none"))
+IGNORED = _IGNORED
 TEXT_EXTS = (".json", ".md", ".java", ".html", ".htm", ".txt", ".xml", ".properties", ".csv",
              ".yaml", ".yml", ".psw", ".psp", ".js", ".ts", ".py")
 SKIP_DIRS = tuple(inspect.signature(afcore.walk_files).parameters["skip_dirs"].default) + (
@@ -50,7 +52,10 @@ _TEXT_ATTRS = frozenset(("title", "aria-label", "alt", "placeholder"))
 _URL_ATTRS = frozenset(("href", "src"))
 SAFELINKS_HOST = "safelinks.protection.outlook.com"
 _SAFELINKS_HOST = SAFELINKS_HOST
-_CSS_STABLE_ATTRS = frozenset(("id", "name", "type", "placeholder", "title"))  # and aria-*
+# The same set XPath strategies may use (spec 12), and aria-*.
+_CSS_STABLE_ATTRS = frozenset(("id", "name", "type", "placeholder", "title", "for", "role"))
+_CSS_STRUCTURAL_PSEUDO = frozenset(("not", "nth-child"))
+_CSS_PSEUDO_RE = re.compile(r":(-?[\w-]+)\(")
 _CSS_ATTR_RE = re.compile(r"""\[\s*([\w:-]+)\s*(?:[~|^$*]?=\s*(?:'([^']*)'|"([^"]*)"|([^\]\s'"]+)))?\s*[iIsS]?\s*\]""")
 _CSS_OPEN_RE = re.compile(r"\[[^\]]*$")
 _CSS_TOKEN_RE = re.compile(r"[.#](-?[_A-Za-z0-9][\w-]*)")
@@ -165,8 +170,41 @@ def css_tokens(css):
 
 
 def css_attr_is_stable(attr):
-    """Stable locator attributes of a CSS selector (spec 12): id, name, type, placeholder, title, aria-*."""
+    """Stable locator attributes of a CSS selector (spec 12): id, name, type, placeholder, title, for, role,
+    aria-* (the XPath set)."""
     return attr in _CSS_STABLE_ATTRS or attr.startswith("aria-")
+
+
+def _pseudo_arg(bare, start):
+    """The argument of the pseudo-class whose '(' is at `start` (balanced parentheses, quotes respected)."""
+    depth, quote = 0, None
+    for i in range(start, len(bare)):
+        c = bare[i]
+        if quote:
+            quote = None if c == quote else quote
+        elif c in "'\"":
+            quote = c
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return bare[start + 1:i]
+    return bare[start + 1:]
+
+
+def css_text_args(css, default_tag):
+    """Yield (tag, text) for quoted strings and pseudo-class arguments outside attribute brackets
+    (`:has-text('...')`, `:-soup-contains(...)`); the structural :not(...) and :nth-child(...) are skipped."""
+    bare = _CSS_ATTR_RE.sub(" ", css)
+    for m in _CSS_PSEUDO_RE.finditer(bare):
+        if m.group(1).lower() in _CSS_STRUCTURAL_PSEUDO:
+            continue
+        seg = re.split(r"[\s>+~,(]", bare[:m.start()])[-1]
+        t = re.match(r"[A-Za-z][\w-]*", seg)
+        yield (t.group(0).lower() if t else default_tag), _pseudo_arg(bare, m.end() - 1).strip().strip("'\"")
+    for m in re.finditer(r"'([^']*)'|\"([^\"]*)\"", bare):
+        yield default_tag, m.group(1) if m.group(1) is not None else m.group(2)
 
 
 def _collect_css(out, css, default_tag):
@@ -184,6 +222,9 @@ def _collect_css(out, css, default_tag):
     for tok in css_tokens(css):
         if afcore.is_dynamic_id(tok):
             _add(out, tok)
+    for tag, text in css_text_args(css, default_tag):
+        if afcore.classify_text(tag, text) == "replace":
+            _add(out, text)
     m = _CSS_OPEN_RE.search(css)
     if m:
         _add(out, m.group(0)[1:].split("=", 1)[-1].strip().strip("'\""))
@@ -279,8 +320,14 @@ def _parse_html(text):
 
 
 def visible_text(markup):
-    """Visible text of (HTML-escaped) markup, whitespace collapsed: what a recorder linkText shows."""
-    p = _parse_html(htmlmod.unescape(markup))
+    """Visible text of (HTML-escaped, possibly several times) markup, whitespace collapsed: what a recorder
+    linkText shows. Unescaped until stable, at most 3 passes."""
+    for _ in range(3):
+        un = htmlmod.unescape(markup)
+        if un == markup:
+            break
+        markup = un
+    p = _parse_html(markup)
     return " ".join(" ".join(t for _, t in p.texts).split())
 
 

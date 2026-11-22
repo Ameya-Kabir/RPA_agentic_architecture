@@ -138,6 +138,28 @@ class CollectJourneyTests(unittest.TestCase):
                          [("name", "input", "q"), ("type", "input", "text")])
         self.assertEqual(leak_check.css_tokens("td.a.b-c[title='x.y'] #main"), ["a", "b-c", "main"])
 
+    def test_css_stable_set_matches_xpath(self):
+        # for and role are stable locator attributes (same set as XPath strategies): not collected
+        got = leak_check.collect_from_journey(journey(
+            event(cssSelector="div[role='button'] > span:nth-of-type(2)"),
+            event(tagName="LABEL", cssSelector="label[for='chkRemember']"),
+            event(cssSelector="div[role='row_88213']")))  # still collected when dynamic
+        self.assertEqual(got, {"row_88213"})
+
+    def test_css_quoted_and_pseudo_arguments_collected(self):
+        got = leak_check.collect_from_journey(journey(
+            event(tagName="TD", cssSelector="td:has-text('Quinn Vale')"),
+            event(tagName="TD", cssSelector="td:-soup-contains(Rowan Pike)"),
+            event(tagName="TH", cssSelector="th:has-text('Results')"),            # kept by the text rule
+            event(tagName="LI", cssSelector="li:nth-child(2n+1):not(.x)")))      # structural arguments
+        self.assertEqual(got, {"Quinn Vale", "Rowan Pike"})
+
+    def test_double_escaped_link_text(self):
+        self.assertEqual(leak_check.visible_text("&amp;lt;span&amp;gt;Jane Roe&amp;lt;/span&amp;gt;"), "Jane Roe")
+        got = leak_check.collect_from_journey(journey(
+            event(tagName="A", linkText="&amp;lt;b&amp;gt;Kim Lee&amp;lt;/b&amp;gt;")))
+        self.assertEqual(got, {"Kim Lee"})
+
     def test_iframe_xpath_literals_collected(self):
         got = leak_check.collect_from_journey(journey(
             event(iframeXPath="//iframe[@id='frame_77812']"),
