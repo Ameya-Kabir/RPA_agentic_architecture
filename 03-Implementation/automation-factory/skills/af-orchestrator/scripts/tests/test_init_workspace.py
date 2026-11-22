@@ -34,6 +34,17 @@ class InitTests(unittest.TestCase):
             self.assertEqual(af_state.load(d)["project"], "Proj")
             self.assertEqual(iw.main([d, "--name", "X", "--modes", "journey"]), 1)
 
+    def test_keeps_existing_gitignore(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, ".gitignore"), "w") as f:
+                f.write("mine\n**/*.log\n")
+            iw.init_workspace(d, "P", ["journey"])
+            with open(os.path.join(d, ".gitignore")) as f:
+                lines = f.read().splitlines()
+            self.assertEqual(lines[0], "mine")
+            for l in IGNORE:
+                self.assertEqual(lines.count(l), 1)
+
     def test_bad_modes_no_changes(self):
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual(iw.main([d, "--name", "X", "--modes", "journey,pdf"]), 1)

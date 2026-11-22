@@ -178,6 +178,25 @@ class StateTests(unittest.TestCase):
             af_state.save(d, s)
             self.assertEqual(af_state.load(d)["gates"]["design"]["status"], "approved")
 
+    def test_load_rejects_corrupt(self):
+        import json
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "af-state.json")
+            s = af_state.new_state("P", ["journey"])
+            del s["phase"]
+            json.dump(s, open(p, "w"))
+            with self.assertRaises(StateError):
+                af_state.load(d)
+            self.assertEqual(af_state.main([d, "show"]), 1)
+            s = af_state.new_state("P", ["journey"])
+            s["gates"] = []
+            json.dump(s, open(p, "w"))
+            with self.assertRaises(StateError):
+                af_state.load(d)
+            self.assertEqual(af_state.main([d, "iterate"]), 1)
+            open(p, "w").write("{not json")
+            self.assertEqual(af_state.main([d, "advance", "requirements"]), 1)
+
     def test_bracket_path(self):
         with tempfile.TemporaryDirectory() as d:
             root = os.path.join(d, "[x]")

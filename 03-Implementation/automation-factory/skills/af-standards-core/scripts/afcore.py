@@ -3,6 +3,7 @@ import collections
 import json
 import os
 import re
+import tempfile
 
 ACTIONS = frozenset((
     "navigate click set_value get_value select_option keypress scroll wait assert decision loop call "
@@ -40,9 +41,23 @@ def load_json(path):
 
 
 def dump_json(path, obj):
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(obj, f, indent=2, ensure_ascii=False)
-        f.write("\n")
+    """Atomic write: temp file in the same folder, fsync, os.replace; temp removed on failure."""
+    d = os.path.dirname(os.path.abspath(path))
+    tmp = tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", dir=d,
+                                      prefix=".tmp-", suffix=".json", delete=False)
+    try:
+        with tmp:
+            json.dump(obj, tmp, indent=2, ensure_ascii=False)
+            tmp.write("\n")
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.replace(tmp.name, path)
+    except BaseException:
+        try:
+            os.remove(tmp.name)
+        except OSError:
+            pass
+        raise
 
 
 def report(findings):

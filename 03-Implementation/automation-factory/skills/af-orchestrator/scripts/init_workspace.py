@@ -25,8 +25,16 @@ def init_workspace(root, name, input_modes):
         os.makedirs(p, exist_ok=True)
         created.append(p)
     gi = os.path.join(root, ".gitignore")
-    with open(gi, "w", encoding="utf-8", newline="\n") as f:
-        f.write("\n".join(GITIGNORE) + "\n")
+    existing = ""
+    if os.path.exists(gi):
+        with open(gi, "r", encoding="utf-8-sig") as f:
+            existing = f.read()
+    have = set(line.strip() for line in existing.splitlines())
+    missing = [line for line in GITIGNORE if line not in have]
+    if missing or not existing:
+        prefix = existing + ("\n" if existing and not existing.endswith("\n") else "")
+        with open(gi, "w", encoding="utf-8", newline="\n") as f:
+            f.write(prefix + "".join(line + "\n" for line in missing))
     created.append(gi)
     af_state.save(root, state)
     created.append(os.path.join(root, af_state.STATE_FILE))
@@ -45,7 +53,7 @@ def main(argv=None):
     modes = [m.strip() for m in args.modes.split(",") if m.strip()]
     try:
         init_workspace(args.root, args.name, modes)
-    except af_state.StateError as e:
+    except (af_state.StateError, OSError) as e:
         print("ST-CLI error %s: %s" % (os.path.join(args.root, af_state.STATE_FILE), e))
         return 1
     print("phase=intake workspace created at %s" % args.root)

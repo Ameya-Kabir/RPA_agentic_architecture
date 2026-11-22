@@ -36,7 +36,7 @@ def _stamp(now):
 
 
 def _log(state, event, now):
-    state["history"].append({"at": _stamp(now), "phase": state["phase"], "event": event})
+    state.setdefault("history", []).append({"at": _stamp(now), "phase": state["phase"], "event": event})
 
 
 def new_state(project, input_modes, kb_domain_skills=(), now=None):
@@ -84,7 +84,7 @@ def advance(state, to_phase, reason="", now=None):
         if ni <= afcore.PHASES.index("design"):
             reset.append("design")
         for g in reset:
-            gate = state["gates"].setdefault(g, {"mode": "human"})
+            gate = state.setdefault("gates", {}).setdefault(g, {"mode": "human"})
             gate["status"] = "pending"
             if g == "design":
                 gate["ae_scratch_unseal"] = False
@@ -114,7 +114,7 @@ def approve(state, gate, ae_scratch_unseal=False, now=None):
         raise StateError("unknown gate '%s' (expected %s)" % (gate, ", ".join(GATES)))
     if ae_scratch_unseal and gate != "design":
         raise StateError("ae_scratch_unseal is valid only with the design gate")
-    g = state["gates"].setdefault(gate, {"mode": "human"})
+    g = state.setdefault("gates", {}).setdefault(gate, {"mode": "human"})
     g["status"] = "approved"
     g.setdefault("mode", "human")
     if gate == "design" and ae_scratch_unseal is not None:
@@ -155,9 +155,15 @@ def _path(root):
 
 def load(root):
     try:
-        return afcore.load_json(_path(root))
+        state = afcore.load_json(_path(root))
     except (OSError, ValueError) as e:
         raise StateError("cannot read %s: %s" % (STATE_FILE, e))
+    errs = [f for f in validate_contract.validate_state(state) if f.severity == "error"]
+    if not errs and not isinstance(state.get("history", []), list):
+        raise StateError("%s is invalid: history" % STATE_FILE)
+    if errs:
+        raise StateError("%s is invalid: %s" % (STATE_FILE, ", ".join(sorted({f.code for f in errs}))))
+    return state
 
 
 def save(root, state):
@@ -213,7 +219,7 @@ def main(argv=None):
                 save(args.root, state)
         print(summary(state))
         return 0
-    except StateError as e:
+    except (StateError, OSError) as e:
         print("ST-CLI error %s: %s" % (_path(args.root), e))
         return 1
 

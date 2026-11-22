@@ -13,6 +13,23 @@ FIX = os.path.join(HERE, "fixtures")
 
 
 class AfcoreTests(unittest.TestCase):
+    def test_dump_json_atomic_on_failure(self):
+        import json
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "a.json")
+            afcore.dump_json(p, {"k": 1})
+            before = open(p, "rb").read()
+
+            def boom(obj, fp, **kw):
+                fp.write("{ trunc")
+                raise OSError("disk full")
+            with mock.patch.object(json, "dump", boom):
+                with self.assertRaises(OSError):
+                    afcore.dump_json(p, {"k": 2})
+            self.assertEqual(open(p, "rb").read(), before)
+            self.assertEqual(os.listdir(d), ["a.json"])
+
     def test_id_patterns(self):
         self.assertTrue(afcore.ID_RE["REQ"].fullmatch("REQ-001"))
         self.assertFalse(afcore.ID_RE["REQ"].fullmatch("REQ-1"))
