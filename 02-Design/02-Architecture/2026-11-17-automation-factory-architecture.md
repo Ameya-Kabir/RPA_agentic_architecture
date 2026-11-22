@@ -329,6 +329,9 @@ Markdown with fixed sections and ID tables that scripts parse with `^\| (REQ|GAP
 ```
 
 - `kind` ∈ `happy, negative, edge, corner, regression`. `origin` ∈ `requirements, test-iteration-<n>`.
+- `status` ∈ `draft, approved`. A case is born `draft`; only the owner's explicit yes (at a gate, or in af-test's
+  one batched question about new cases) makes it `approved`. A `draft` case left at the end is a finding
+  (`trace_check.py` `TR6`, warn) and blocks the final package.
 - `page_states` drive both test layers (section 11): `present | absent | rows:<n> | value:<invented> | error:<type>`
   where `<type>` ∈ `timeout, stale, not_clickable, session_expired`.
 - Inputs and values are **invented**; `leak_check.py` fails if any value equals a value recorded in a raw input.
@@ -462,7 +465,13 @@ Technology-neutral rules, taken from what `ps-workflow-standards` already teache
    `_credentials`.
 3. Secrets and PHI: never in a file, log, note, test, fixture, report or commit; credentials only as secret
    parameters; recorded values replaced at intake; `leak_check.py` before every phase gate and before final.
-4. Contracts: the schemas in section 7; `validate_contract.py <file>` validates by `schema` field.
+4. Contracts: the schemas in section 7; `validate_contract.py <file>` validates by `schema` field. **Deliberate
+   exception to the precedence below:** running `validate_contract.py` after a contract write and `leak_check.py`
+   before a gate or hand-off cannot be waived by anyone, the owner included (both are read-only and take seconds).
+   The owner may still decide what to do about a finding.
+   - Owner literals: the owner may mark a fixed UI word or an invented constant as `"literal": true` (spec 7.4,
+     section 12). That is classifying UI chrome, not lifting rule 3; it never applies to user ids, one-time codes,
+     e-mail addresses, patient data or dynamic ids.
 5. Traceability: section 7.7; `trace_check.py` before final.
 6. Questions: batch them; one message per gate; blocking questions stop the gate.
 7. Honest verdicts: every test report states what the simulation cannot prove.
