@@ -363,6 +363,29 @@ class StrategyTests(unittest.TestCase):
         self.assertIn({"by": "css", "value": "a[role='link']"}, strategies(doc))
         self.assertEqual(errors(doc), [])
 
+    def test_role_for_aria_probes_not_written(self):
+        probes = [("TD", "td[role='Jane Roe']", None), ("LABEL", "label[for='Jane Roe']", None),
+                  ("DIV", "div[aria-valuetext='Jane Roe']", None), ("DIV", "div[aria-description='Jane Roe Chart']",
+                                                                    None),
+                  ("TD", None, "//td[@role='Jane Roe']"), ("LABEL", None, "//label[@for='Jane Roe']"),
+                  ("DIV", None, "//div[@aria-valuetext='Jane Roe']"), ("DIV", None, "//div[@aria-description='Jane Roe']")]
+        for tag, css, xp in probes:
+            a = {"eventType": "Web Click", "tagName": tag, "absXPath": "html/body/x"}
+            if css:
+                a["cssSelector"] = css
+            else:
+                a["allPossibleXPaths"] = [xp]
+            j = {"URL": "", "actions": [a]}
+            doc, notes = j2s.build_stepdoc_from_journeys([("p.json", j)], "Demo")
+            text = json.dumps(doc) + notes
+            self.assertNotIn("Jane Roe", text, css or xp)
+            self.assertTrue(leak_check.collect_from_journey(j), css or xp)  # the gate sees it
+            self.assertEqual(errors(doc), [])
+        # stable values are still written
+        st, _ = j2s.rank_strategies({"tagName": "TD", "cssSelector": "td[role='gridcell']",
+                                     "allPossibleXPaths": ["//td[@role='row gridcell']"]}, set())
+        self.assertEqual([s["value"] for s in st], ["//td[@role='row gridcell']", "td[role='gridcell']"])
+
     def test_css_text_pseudo_classes_dropped(self):
         for css in ("td:has-text('Quinn Vale')", "td:-soup-contains(Quinn Vale)", "td:is(.a)", 'td[name="q"] "x"'):
             st, _ = j2s.rank_strategies({"tagName": "TD", "cssSelector": css}, set())

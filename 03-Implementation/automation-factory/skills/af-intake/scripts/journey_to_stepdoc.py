@@ -33,7 +33,6 @@ OVERLAY_RE = re.compile(r"(?i)overlay|loading|spinner")
 SECRET_RE = re.compile(r"password|pass|pwd|otp|code|secret|token")
 PW_XPATH_RE = re.compile(r"(?i)@type\s*=\s*['\"]password['\"]")
 FOR_XPATH_RE = re.compile(r"@for\s*=\s*['\"]([^'\"]*)['\"]")
-TEXT_ATTRS = frozenset(("title", "aria-label", "alt", "placeholder"))
 EVENT_NAME_RE = re.compile(r"[A-Za-z][A-Za-z ]{0,40}")
 ROW_PARAM = {"type": "string", "required": False, "secret": False, "description": "row selector value"}
 MAX_STEPS = 99
@@ -99,14 +98,13 @@ def taint_values(journeys):
                 out.add(step.strip())
             _url_values(a.get("URL"), out)
             for x in _xpaths(a) + ([a["iframeXPath"]] if isinstance(a.get("iframeXPath"), str) else []):
-                for kind, ptag, lit in leak_check.xpath_literals(x, tag_of(a)):
-                    if kind == "value" or (kind == "text" and afcore.classify_text(ptag, lit) == "replace"):
+                for attr, ptag, lit in leak_check.xpath_attr_literals(x, tag_of(a)):  # the gate's rules
+                    if (afcore.classify_text(ptag, lit) == "replace" if attr is None
+                            else afcore.attr_literal_kind(attr, lit, ptag) == "data"):
                         out.add(lit)
             for attr, ctag, lit in _css_lits(a):  # NB2: mirror the gate's CSS rules
-                if not lit:
-                    continue
-                if attr == "value" or not leak_check.css_attr_is_stable(attr) or afcore.is_dynamic_id(lit) or (
-                        attr in TEXT_ATTRS and afcore.classify_text(ctag, lit) == "replace"):
+                if lit and (not leak_check.css_attr_is_stable(attr)
+                            or afcore.attr_literal_kind(attr, lit, ctag) == "data"):
                     out.add(lit)
             if isinstance(a.get("cssSelector"), str):
                 out.update(t for ctag, t in leak_check.css_text_args(a["cssSelector"], tag_of(a))

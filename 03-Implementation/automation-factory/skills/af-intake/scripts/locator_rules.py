@@ -85,14 +85,18 @@ def parameterize_text(strategy, tag, used, names=None, base=None):
         return strategy, None
     x = strategy.get("value") or ""
     replace, kept = [], False
-    for kind, ptag, lit in leak_check.xpath_literals(x, (tag or "*").lower()):
-        if kind == "value" or (kind == "text" and afcore.classify_text(ptag, lit) == "replace"):
-            if lit not in [r for r, _ in replace]:
+    for attr, ptag, lit in leak_check.xpath_attr_literals(x, (tag or "*").lower()):
+        if attr is None:
+            data = afcore.classify_text(ptag, lit) == "replace"
+        else:
+            data = afcore.attr_literal_kind(attr, lit, ptag) == "data"
+        if attr is None or attr == "value" or attr in afcore.TEXT_ATTRS:  # text-like data is parameterized
+            if not data:
+                kept = True
+            elif lit not in [r for r, _ in replace]:
                 replace.append((lit, ptag))
-        elif kind == "attr":
-            if afcore.is_dynamic_id(lit) or DATA_CHARS_RE.search(lit):
-                return None, None
-            kept = True
+        elif data or DATA_CHARS_RE.search(lit):  # other attributes (incl. @role, @for): data drops the strategy
+            return None, None
         else:
             kept = True
     if not replace:
@@ -128,18 +132,19 @@ def _xpath_rank(item):
 # ------------------------------------------------------------------ CSS
 
 def css_ok(css, tag, taint=None):
-    """An allowlist (C1): every [attr] is id, name, type, for, role or aria-* (not aria-label), its literal neither
-    dynamic, data-like nor tainted; every class/id token neither dynamic nor tainted; no nth-of-type; fully parsed;
-    outside brackets no quote and no function other than :not( / :nth-child( (OOS1: :has-text, :-soup-contains)."""
+    """An allowlist (C1): every [attr] is id, name, type, for, role or a non-text aria-*, and
+    afcore.attr_literal_kind keeps its literal (no data characters, not tainted); every class/id token neither
+    dynamic nor tainted; no nth-of-type; fully parsed; outside brackets no quote and no function other than
+    :not( / :nth-child( (OOS1: :has-text, :-soup-contains)."""
     if not css or "nth-of-type" in css or ":contains(" in css or afcore.is_dynamic_id(css):
         return False
     lits = list(leak_check.css_literals(css, tag or "*"))
     if len(lits) != css.count("[") or css.count("]") != css.count("["):
         return False
-    for attr, _, lit in lits:
-        if not (attr in CSS_ATTRS or (attr.startswith("aria-") and attr != "aria-label")):
+    for attr, ctag, lit in lits:
+        if not (attr in CSS_ATTRS or (attr.startswith("aria-") and attr not in afcore.TEXT_ATTRS)):
             return False
-        if lit is not None and (afcore.is_dynamic_id(lit) or DATA_CHARS_RE.search(lit)
+        if lit is not None and (afcore.attr_literal_kind(attr, lit, ctag) != "keep" or DATA_CHARS_RE.search(lit)
                                 or (taint is not None and taint.hit(lit))):
             return False
     bare = CSS_BRACKET_RE.sub(" ", css)
