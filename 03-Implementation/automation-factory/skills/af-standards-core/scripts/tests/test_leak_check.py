@@ -253,8 +253,36 @@ class CollectHtmlTests(unittest.TestCase):
             "<a href='https://portal.example.test/p/884213/view?mrn=MRN-5521&amp;t=1'>z</a>"
             "<div id='row_99812' class='cell deadbeef42 big' data-key='k-12345' data-x='plain words'>w</div>"
             "<span id='main' class='plain'>v</span>")
+        # attr_literal_kind on every value: a dynamic href / class value is collected whole as well
         self.assertEqual(got, {"Jane Roe", "Rowan Pike", "Rowan%20Pike", "Search text", "Kim Lee", "884213",
-                               "MRN-5521", "row_99812", "deadbeef42", "k-12345"})
+                               "MRN-5521", "row_99812", "deadbeef42", "k-12345", "cell deadbeef42 big",
+                               "https://portal.example.test/p/884213/view?mrn=MRN-5521&t=1"})
+
+    def test_html_attributes_follow_attr_literal_kind(self):
+        # gate parity (ruling 2026-11-22): the same predicate as the converters, on every attribute of every element
+        got = leak_check.collect_from_html(
+            "<td role='Jane Roe'>a</td><div role='button'>b</div><div role='row gridcell'>c</div>"
+            "<label for='Kim Lee'>Name</label><label for='chkRemember'>Remember</label>"
+            "<div aria-valuetext='Rowan Pike' aria-describedby='hint_88213' aria-valuenow='7'>d</div>"
+            "<div aria-roledescription='Eli Park slide' aria-placeholder='Zoe Hart'>e</div>"
+            "<button aria-roledescription='Close Dialog'>Close</button>"
+            "<input name='fld_20260117' type='text'><input name='Account_ID'>"
+            "<input name='grp f00dcafe99'>"
+            "<div onclick='openRow(884213)' style='color:red'>f</div>")
+        self.assertEqual(got, {"Jane Roe", "Kim Lee", "Rowan Pike", "hint_88213", "Eli Park slide", "Zoe Hart",
+                               "fld_20260117", "grp f00dcafe99", "f00dcafe99", "openRow(884213)"})
+
+    def test_html_url_attributes_collected_by_url_rules(self):
+        got = leak_check.collect_from_html(
+            "<a href='patients/77123/chart?tab=Notes#sec=Visit'>x</a>"
+            "<iframe src='/frame/a1b2c3d4e5/view'></iframe><a href='/plain/path'>y</a>")
+        self.assertEqual(got, {"77123", "Notes", "Visit", "a1b2c3d4e5",
+                               "patients/77123/chart?tab=Notes#sec=Visit", "/frame/a1b2c3d4e5/view"})
+
+    def test_page_parser_is_public(self):
+        p = leak_check.PageParser()
+        p.feed("<div><span>x")
+        self.assertEqual(p.current_tag(), "span")
 
     def test_entities_unescaped(self):
         got = leak_check.collect_from_html("<div>Jane &amp; Roe</div>")

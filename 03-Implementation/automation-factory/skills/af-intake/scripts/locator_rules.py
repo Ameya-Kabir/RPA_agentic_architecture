@@ -280,10 +280,12 @@ def frames_of(action, taint=None):
 
 # ------------------------------------------------------------------ URLs
 
-def sanitize_url(url, taint=None, _depth=0):
+def sanitize_url(url, taint=None, _depth=0, relative=False):
     """Scheme + host + path; matrix parameters (;...) removed; dynamic (or recorded) path segments -> {id};
     Safe Links unwrapped; '' if unusable.
 
+    `relative=True` (HTML href/src) also accepts a URL without a scheme: a path (or //host/path) reduced by the
+    same segment rules; a scheme without a host (javascript:, mailto:, data:) and an empty path stay ''.
     When the result still contains a recorded string (a Safe Links or return-url value is a whole URL), path
     segments are replaced by {id} from the end until it does not; if even scheme + host does, ''.
     """
@@ -295,8 +297,13 @@ def sanitize_url(url, taint=None, _depth=0):
     sl = leak_check.SAFELINKS_HOST
     if host == sl or host.endswith("." + sl):
         inner = [v for k, v in urllib.parse.parse_qsl(p.query) if k.lower() == "url"]
-        return sanitize_url(inner[0], taint, _depth + 1) if inner and _depth < 3 else ""
-    if not p.scheme or not host:
+        return sanitize_url(inner[0], taint, _depth + 1, relative) if inner and _depth < 3 else ""
+    netloc = ("[%s]" % host if ":" in host else host) + (":%d" % port if port else "")
+    if p.scheme and host:
+        prefix = "%s://%s" % (p.scheme.lower(), netloc)
+    elif relative and not p.scheme and (host or not p.netloc) and p.path:
+        prefix = "//" + netloc if host else ""
+    else:
         return ""
     segs = []
     for seg in p.path.split("/"):
@@ -304,12 +311,11 @@ def sanitize_url(url, taint=None, _depth=0):
         dec = urllib.parse.unquote(seg)
         bad = afcore.is_dynamic_id(seg) or afcore.is_dynamic_id(dec) or "@" in dec or (taint and taint.hit(dec))
         segs.append("{id}" if seg and bad else seg)
-    netloc = ("[%s]" % host if ":" in host else host) + (":%d" % port if port else "")
-    out = "%s://%s%s" % (p.scheme.lower(), netloc, "/".join(segs))
+    out = prefix + "/".join(segs)
     for i in range(len(segs) - 1, -1, -1):
         if not (taint and taint.hit(out)):
             return out
         if segs[i] and segs[i] != "{id}":
             segs[i] = "{id}"
-            out = "%s://%s%s" % (p.scheme.lower(), netloc, "/".join(segs))
-    return "" if taint and taint.hit(out) else out
+            out = prefix + "/".join(segs)
+    return "" if (taint and taint.hit(out)) or not out else out

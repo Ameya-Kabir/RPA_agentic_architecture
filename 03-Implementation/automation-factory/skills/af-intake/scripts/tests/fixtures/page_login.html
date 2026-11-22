@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<!-- Synthetic sample page: every name, id and value below is invented for tests. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sample Portal Sign In</title>
+<style>body { font-family: sans-serif } .hint-7731 { color: gray }</style>
+<script type="text/javascript">var lastUser = "pat.doe@mail.example.test"; var token = "tok-5c4b3a2f1e";</script>
+</head>
+<body onload="init('sess-90817')">
+<!-- served to pat.doe@mail.example.test at 2026-11-02 08:15 -->
+<h1>Sample Portal</h1>
+<form id="loginForm" name="loginForm" action="/app/signin/start.asp?ret=%2Fapp%2Finbox%3Fuser%3Dpat.doe" method="post">
+  <label for="Account_ID">User ID</label>
+  <input id="Account_ID" name="Account_ID" type="text" placeholder="Your user id" value="pat.doe.x1" autocomplete="off">
+  <label for="Account_PW">Password</label>
+  <input id="Account_PW" name="Account_PW" type="password" value="Hunter-Two-x9">
+  <input type="hidden" name="__VIEWSTATE" value="dDwtMTA4NzM5NTUyOTs7Pg==">
+  <label for="chkRemember">Remember me</label><input id="chkRemember" name="remember" type="checkbox" value="on" checked>
+  <button type="submit" id="btnLogin" class="btn btn-primary" style="width:100%">Sign In</button>
+  <a id="lnkForgot" href="https://portal.example.test/app/forgot.asp?user=pat.doe&amp;lang=en#step=Recover">Forgot your password?</a>
+  <p class="note">Last sign in from host lab-ws-0042 on Monday 2026-11-02</p>
+</form>
+<iframe id="Login2FA-IFrame" name="Login2FA-IFrame" title="Verify Pat Doe" src="/app/mfa/a1b2c3d4e5/frame.asp?sid=QWERTY778899"></iframe>
+<img src="/img/logo.png" alt="Sample Portal logo">
+<div id="footer" class="footer small">Copyright 2026 Example Health</div>
+</body>
+</html>

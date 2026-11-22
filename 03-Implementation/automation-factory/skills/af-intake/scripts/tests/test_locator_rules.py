@@ -62,6 +62,18 @@ class LocatorRulesTests(unittest.TestCase):
         self.assertEqual(lr.sanitize_url("https://h.example.test/p/48213;s=1/v?q=1#f"),
                          "https://h.example.test/p/{id}/v")
 
+    def test_sanitize_url_relative(self):
+        # page URLs need scheme + host; HTML href/src may be relative (path only, same segment rules)
+        self.assertEqual(lr.sanitize_url("/patients/77123/chart?mrn=1#x"), "")
+        self.assertEqual(lr.sanitize_url("/patients/77123/chart?mrn=1#x", relative=True), "/patients/{id}/chart")
+        self.assertEqual(lr.sanitize_url("view.asp;jsessionid=AB12CD?id=9", relative=True), "view.asp")
+        self.assertEqual(lr.sanitize_url("//cdn.example.test/a/deadbeef42.js", relative=True),
+                         "//cdn.example.test/a/{id}")
+        for bad in ("javascript:openRow('Jane Roe')", "mailto:pat.doe@mail.example.test", "#top", "?page=2",
+                    "data:image/png;base64,AAAA", ""):
+            self.assertEqual(lr.sanitize_url(bad, relative=True), "", bad)
+        self.assertEqual(lr.sanitize_url("/a/Jane Roe/b", lr.Taint({"Jane Roe"}), relative=True), "/a/{id}/b")
+
 
 if __name__ == "__main__":
     unittest.main()

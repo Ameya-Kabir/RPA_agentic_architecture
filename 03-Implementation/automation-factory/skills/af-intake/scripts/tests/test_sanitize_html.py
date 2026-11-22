@@ -1,0 +1,283 @@
+"""sanitize_html.py: keep only what locators need (spec section 12). All fixtures are synthetic."""
+import contextlib
+import io
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FIX = os.path.join(HERE, "fixtures")
+sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "af-standards-core", "scripts"))
+import sanitize_html as sh  # noqa: E402
+import leak_check  # noqa: E402
+
+PAGES = sorted(n for n in os.listdir(FIX) if n.startswith("page_") and n.endswith(".html"))
+
+
+def read_fixture(name):
+    with open(os.path.join(FIX, name), "r", encoding="utf-8-sig") as f:
+        return f.read()
+
+
+def san(html):
+    return sh.sanitize_html(html)[0]
+
+
+class TextTests(unittest.TestCase):
+    def test_text_in_td_replaced(self):
+        out, counts = sh.sanitize_html("<table><tr><td>Jane Roe</td></tr></table>")
+        self.assertNotIn("Jane Roe", out)
+        self.assertIn("<td>[text]</td>", out)
+        self.assertEqual(counts["text_replaced"], 1)
+
+    def test_label_text_kept(self):
+        out = san("<form><label for='u'>User ID</label><button>Sign In</button><th>Patient</th>"
+                  "<h2>Forgot Password</h2><option>Texas</option></form>")
+        for kept in ("User ID", "Sign In", "Patient", "Forgot Password", "Texas"):
+            self.assertIn(">%s<" % kept, out)
+
+    def test_text_with_digits_replaced_even_in_label(self):
+        out = san("<label>Code 4471</label><label>pat.doe@mail.example.test</label><h3>%s</h3>" % ("Long " * 10))
+        self.assertNotIn("4471", out)
+        self.assertNotIn("pat.doe", out)
+        self.assertNotIn("Long", out)
+        self.assertEqual(out.count("[text]"), 3)
+
+    def test_link_text_is_data(self):
+        out = san("<a href='/x'>Sign Out</a><a href='/y'><span>Jane Roe</span></a>")
+        self.assertNotIn("Sign Out", out)
+        self.assertNotIn("Jane Roe", out)
+
+    def test_nested_inline_text_follows_innermost_tag(self):
+        out = san("<label>Name <b>Jane Roe</b></label>")
+        self.assertEqual(out, "<label>Name <b>[text]</b></label>")
+
+    def test_entities_escaped_on_output(self):
+        out = san("<label>Terms &amp; Rules</label><td>Tom &amp; Kim</td><th>a &lt;b&gt;</th>")
+        self.assertIn("<label>Terms &amp; Rules</label>", out)
+        self.assertIn("<td>[text]</td>", out)
+        self.assertIn("<th>a &lt;b&gt;</th>", out)
+
+    def test_whitespace_kept(self):
+        self.assertEqual(san("<div>\n  <td>Jane</td>\n</div>"), "<div>\n  <td>[text]</td>\n</div>")
+
+
+class AttributeTests(unittest.TestCase):
+    def test_value_attr_cleared(self):
+        out, counts = sh.sanitize_html("<input id='u' value='pat.doe.x1'><option value='Kim Lee'>State</option>"
+                                       "<input type='checkbox' checked>")
+        self.assertNotIn("pat.doe.x1", out)
+        self.assertNotIn("Kim Lee", out)
+        self.assertIn('<input id="u" value="">', out)
+        self.assertIn('<option value="">State</option>', out)
+        self.assertIn('<input type="checkbox">', out)
+        self.assertEqual(counts["values_cleared"], 2)
+
+    def test_href_query_dropped(self):
+        out = san("<a href='https://portal.example.test/p/884213/view?mrn=MRN-5521&amp;t=1#tab=Notes'>x</a>"
+                  "<a href='/patients/77123/chart?x=Jane+Roe'>y</a><img src='/img/a1b2c3d4e5.png?u=Kim'>"
+                  "<a href=\"javascript:openRow('Rowan Pike')\">z</a><a href='mailto:pat.doe@mail.example.test'>m</a>"
+                  "<a href='#top'>t</a>")
+        self.assertIn('<a href="https://portal.example.test/p/{id}/view">', out)
+        self.assertIn('<a href="/patients/{id}/chart">', out)
+        self.assertIn('<img src="/img/{id}">', out)
+        for gone in ("MRN-5521", "Notes", "Jane", "Kim", "Rowan", "pat.doe", "javascript", "mailto", "#top"):
+            self.assertNotIn(gone, out)
+        self.assertEqual(out.count("<a>"), 3)
+
+    def test_safelinks_unwrapped_and_reduced(self):
+        inner = "https%3A%2F%2Fportal.example.test%2Fp%2F55421%2Fview%3Fname%3DAnn%2520Bell"
+        out = san("<a href='https://nam02.safelinks.protection.outlook.com/?url=%s&amp;data=05%%7C01'>x</a>" % inner)
+        self.assertIn('href="https://portal.example.test/p/{id}/view"', out)
+        self.assertNotIn("Ann", out)
+
+    def test_attribute_allowlist(self):
+        out = san("<div id='main' style='color:red' onclick='go(1)' tabindex='0' lang='en' class='a b'>.</div>"
+                  "<img alt='Jane Roe' src='/i.png'><input name='q' type='text' placeholder='Search here'"
+                  " autocomplete='off' data-kind='referral' aria-required='true' title='Kim Lee'>")
+        self.assertIn('<div id="main" class="a b">', out)
+        self.assertIn('<img src="/i.png">', out)
+        self.assertIn('<input name="q" type="text" data-kind="referral" aria-required="true">', out)
+        for gone in ("style", "onclick", "tabindex", "lang", "alt", "Jane Roe", "Search here", "autocomplete",
+                     "Kim Lee"):
+            self.assertNotIn(gone, out)
+
+    def test_text_like_attributes_follow_text_rule(self):
+        out = san("<th title='Sort by date'>x</th><td title='Jane Roe'>y</td><button aria-label='Close'>z</button>"
+                  "<div aria-label='Hide Panel'>w</div><button title='Code 4471'>v</button>")
+        self.assertIn('<th title="Sort by date">', out)
+        self.assertIn('<button aria-label="Close">', out)
+        self.assertIn("<td>", out)
+        self.assertIn("<div>", out)
+        self.assertNotIn("4471", out)
+
+    def test_role_for_and_aria_rules(self):
+        out = san("<div role='button'>a</div><div role='row gridcell'>b</div><td role='Jane Roe'>c</td>"
+                  "<label for='chkRemember'>Remember</label><label for='Kim Lee'>Assigned</label>"
+                  "<div aria-valuetext='Rowan Pike' aria-describedby='hint_88213' aria-expanded='false'>d</div>")
+        self.assertIn('<div role="button">', out)
+        self.assertIn('<div role="row gridcell">', out)
+        self.assertIn('<label for="chkRemember">', out)
+        self.assertIn('<div aria-expanded="false">', out)
+        for gone in ("Jane Roe", "Kim Lee", "Rowan Pike", "hint_88213"):
+            self.assertNotIn(gone, out)
+
+    def test_dynamic_ids_classes_and_data_dropped(self):
+        out = san("<tr id='row_884213' name='fld_20260117' class='row row-884213 deadbeef42 wide'"
+                  " data-key='k-55120' data-kind='referral'>x</tr><div class='cell-99812'>y</div>")
+        self.assertIn('<tr class="row wide" data-kind="referral">', out)
+        self.assertIn("<div>", out)
+        for gone in ("884213", "20260117", "deadbeef42", "55120", "99812"):
+            self.assertNotIn(gone, out)
+
+    def test_attribute_holding_replaced_text_dropped(self):
+        # parity safety net: no kept value may contain a value the gate collects from the same page
+        out = san("<div role='button' id='btnApply'>Apply</div><td>Kim Lee</td><th>Kim Lee</th>")
+        self.assertNotIn("Apply", out)
+        self.assertNotIn("Kim Lee", out)
+        self.assertIn('<div role="button">', out)
+
+    def test_bare_and_duplicate_attributes(self):
+        out = san("<input id='a' id='b' disabled name><div class='x' class='y'>z</div>")
+        self.assertIn('<input id="a" name="">', out)
+        self.assertIn('<div class="x">', out)
+
+
+class StructureTests(unittest.TestCase):
+    def test_script_body_and_comments_dropped(self):
+        out, counts = sh.sanitize_html(
+            "<html><head><script>var u='pat.doe';</script><style>.x{}</style></head>"
+            "<body><!-- user Jane Roe --><script src='/a.js'>alert('Kim')</script><p>Text</p>"
+            "<![CDATA[Rowan]]><?xml-stylesheet x?></body></html>")
+        for gone in ("pat.doe", "Jane Roe", "Kim", "Rowan", "<script", "<style", "<!--", ".x{}", "xml-stylesheet"):
+            self.assertNotIn(gone, out)
+        self.assertEqual(counts["scripts_dropped"], 2)
+        self.assertIn("<p>[text]</p>", out)
+
+    def test_doctype_normalized(self):
+        out = san('<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.01 Frameset//EN"><html></html>')
+        self.assertTrue(out.startswith("<!DOCTYPE html><html>"))
+
+    def test_malformed_html_does_not_crash(self):
+        cases = ["﻿<html><body><td>Jane Roe", "</div></div><td>Kim Lee</td></span>",
+                 "<table><tr><td>Rowan Pike<td>MRN-5521</table></tr>", "<div class='a' id=\"b", "<a href='/x",
+                 "<script>var a = 'Quinn Vale';", "<!-- Ivy Moss", "<<<>>> & < Zoe Hart", "", "﻿"]
+        for html in cases:
+            with self.subTest(html=html[:20]):
+                out, _ = sh.sanitize_html(html)
+                self.assertNotIn("﻿", out)
+                for v in leak_check.collect_from_html(html):
+                    self.assertNotIn(v, out)
+                for name in ("Jane Roe", "Kim Lee", "Rowan Pike", "MRN-5521", "Quinn Vale", "Ivy Moss", "Zoe Hart"):
+                    self.assertNotIn(name, out)
+
+    def test_idempotent(self):
+        for name in PAGES:
+            with self.subTest(page=name):
+                once = san(read_fixture(name))
+                self.assertEqual(san(once), once)
+
+    def test_tag_names_kept(self):
+        out = san("<form><input id='u'><select name='s'><option>New</option></select><iframe name='f'></iframe>"
+                  "<frameset><frame name='m'></frameset></form>")
+        for t in ("<form>", '<input id="u">', '<select name="s">', "<option>New</option>", '<iframe name="f">',
+                  '<frame name="m">'):
+            self.assertIn(t, out)
+
+
+class LeakParityTests(unittest.TestCase):
+    """Self-consistency (ruling 3): the gate on the RAW page finds nothing in the sanitized copy."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="san[html] ")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def place(self, name, html):
+        raw = os.path.join(self.tmp, "raw")
+        sani = os.path.join(self.tmp, "sanitized")
+        os.makedirs(raw, exist_ok=True)
+        os.makedirs(sani, exist_ok=True)
+        with open(os.path.join(raw, name), "w", encoding="utf-8") as f:
+            f.write(html)
+        out, _ = sh.sanitize_html(html)
+        with open(os.path.join(sani, name), "w", encoding="utf-8") as f:
+            f.write(out)
+        return leak_check.collect_recorded_values(raw)
+
+    def test_sanitized_html_passes_leak_check(self):
+        self.assertEqual(len(PAGES), 3)
+        for name in PAGES:
+            with self.subTest(page=name):
+                values = self.place(name, read_fixture(name))
+                self.assertGreater(len(values), 5)
+                self.assertEqual(leak_check.scan(self.tmp, values), [])
+
+    def test_raw_copy_outside_raw_is_caught(self):
+        # control: the same check does find the raw page when it is not sanitized
+        html = read_fixture("page_table.html")
+        values = self.place("page_table.html", html)
+        with open(os.path.join(self.tmp, "leaky.html"), "w", encoding="utf-8") as f:
+            f.write(html)
+        self.assertTrue(leak_check.scan(self.tmp, values))
+
+    def test_patient_table_values_collected_and_gone(self):
+        html = read_fixture("page_table.html")
+        values = leak_check.collect_from_html(html)
+        out = san(html)
+        for v in ("Jane Roe", "Eli Park", "Zoe Hart", "Mia Sol", "Ann Bell", "MRN-884213", "1990-02-03",
+                  "Rowan Pike", "Ivy Moss, 52 years", "patient Ivy Moss", "row_884213", "k-55120", "tok-9f8e7d6c5b",
+                  "Vale", "Search patients", "Open Jane Roe", "Received Monday", "Recent Patients"):
+            self.assertIn(v, values)
+            self.assertNotIn(v, out)
+        for kept in ("<h1>Referral Inbox</h1>", '<label for="statusFilter">Status</label>', "<th>Patient</th>",
+                     '<th title="Sort by date">Received</th>', 'role="search"', 'data-kind="referral"',
+                     '<a href="/patients/{id}/chart">[text]</a>', '<a href="detail.asp">[text]</a>',
+                     '<button type="submit" id="btnSave">Save Note</button>', 'id="btnFilter"'):
+            self.assertIn(kept, out)
+
+
+class CliTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="san[cli] ")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def run_cli(self, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = sh.main(["sanitize_html.py"] + list(args))
+        return code, out.getvalue()
+
+    def test_cli_writes_utf8_and_prints_counts_only(self):
+        src = os.path.join(self.tmp, "raw", "p.html")
+        dst = os.path.join(self.tmp, "sanitized", "p.html")
+        os.makedirs(os.path.dirname(src))
+        with open(src, "w", encoding="utf-8-sig") as f:  # BOM on input
+            f.write(read_fixture("page_login.html"))
+        code, out = self.run_cli(src, dst)
+        self.assertEqual(code, 0, out)
+        with open(dst, "rb") as f:
+            data = f.read()
+        self.assertFalse(data.startswith(b"\xef\xbb\xbf"))
+        self.assertIn("text_replaced=", out)
+        for v in leak_check.collect_from_html(read_fixture("page_login.html")):
+            self.assertNotIn(v, out)
+        self.assertNotIn(self.tmp, out)
+
+    def test_cli_refuses_same_file_and_missing_input(self):
+        src = os.path.join(self.tmp, "p.html")
+        with open(src, "w", encoding="utf-8") as f:
+            f.write("<td>Jane Roe</td>")
+        code, out = self.run_cli(src, src)
+        self.assertEqual(code, 1)
+        with open(src, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "<td>Jane Roe</td>")
+        code, out = self.run_cli(os.path.join(self.tmp, "nope.html"), os.path.join(self.tmp, "o.html"))
+        self.assertEqual(code, 1)
+        self.assertNotIn(self.tmp, out)
+
+
+if __name__ == "__main__":
+    unittest.main()

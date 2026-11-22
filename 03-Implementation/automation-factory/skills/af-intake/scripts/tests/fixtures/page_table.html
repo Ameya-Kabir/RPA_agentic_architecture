@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<!-- Synthetic sample in-basket page: every name, id, date and value below is invented for tests. -->
+<html>
+<head><title>Referral Inbox</title>
+<style>.row-884213 { background: #ffe }</style>
+<script>var selected = {name: "Quinn Vale", mrn: "MRN-448812"};</script>
+</head>
+<body>
+<!-- rendered for pat.doe@mail.example.test -->
+<h1>Referral Inbox</h1>
+<div id="filters" role="search">
+  <label for="statusFilter">Status</label>
+  <select id="statusFilter" name="status"><option value="new">New</option><option value="all" selected>All</option></select>
+  <label for="Rowan Pike">Assigned</label>
+  <input id="searchBox" name="q" type="text" placeholder="Search patients" value="Vale">
+  <div role="button" id="btnFilter" class="btn primary" tabindex="0">Apply</div>
+  <div role="patient Ivy Moss" aria-valuetext="Ivy Moss, 52 years" aria-describedby="hint_88213" class="badge">!</div>
+</div>
+<table id="inboxGrid" class="grid striped" summary="Referrals for Kim Lee">
+<thead><tr><th>Patient</th><th>Born</th><th>MRN</th><th title="Sort by date">Received</th></tr></thead>
+<tbody>
+<tr id="row_884213" class="row row-884213" data-key="k-55120" data-kind="referral">
+  <td><a href="/patients/884213/chart?mrn=MRN-884213&amp;tab=Notes" title="Open Jane Roe">Jane Roe</a></td>
+  <td>1990-02-03</td><td>MRN-884213</td><td aria-label="Received Monday">Monday 2026-11-02</td>
+</tr>
+<tr id="row_991102" class="row row-991102" data-key="k-66231" data-kind="referral">
+  <td><a href="/patients/991102/chart?mrn=MRN-991102" title="Open Eli Park">Eli Park</a>
+  <td>1985-07-21<td>MRN-991102<td>Tuesday 2026-11-03
+</tr>
+</tbody></table>
+</div>
+<ul class="links" aria-label="Recent Patients">
+  <li><a href="detail.asp?pid=Zoe%20Hart">Zoe Hart</a></li>
+  <li><a href="javascript:openPatient('Mia Sol')" onclick="track('Mia Sol')">Mia Sol</a></li>
+  <li><a href="https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Fportal.example.test%2Fp%2F55421%2Fview%3Fname%3DAnn%2520Bell&amp;data=05%7C01%7Cqx&amp;reserved=0">Ann Bell</a></li>
+</ul>
+<form id="noteForm" name="noteForm">
+  <label for="noteText">Note</label><textarea id="noteText" name="note">Called Ann Bell at 555-0142</textarea>
+  <input type="hidden" name="csrf" value="tok-9f8e7d6c5b">
+  <button type="submit" id="btnSave">Save Note</button>
+</form>
+<p>Signed in as Pat Doe
+</body></html>

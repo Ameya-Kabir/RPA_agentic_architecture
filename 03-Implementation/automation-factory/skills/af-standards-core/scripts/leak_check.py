@@ -12,8 +12,9 @@ Collects recorded values (spec section 12) from raw inputs (default <root>/01-Re
   stable) that classify_text("a", ...) replaces; dynamic id/name/className values and tokens; stepNames that
   safe_step_name rejects; URL query/fragment values (decoded and raw, Safe Links unwrapped) and dynamic path /
   route-fragment segments. Attribute literals use afcore.attr_literal_kind (@role, @for, text-like aria-*);
-- HTML: `value` attributes, replaced text nodes (also whitespace-collapsed), replaced title/aria-label/alt/
-  placeholder text, href/src URL values, dynamic id / class tokens / data-* values.
+- HTML: replaced text nodes (also whitespace-collapsed); every attribute value afcore.attr_literal_kind calls
+  data (`value`, text-like attributes the text rule replaces, @role / @for failing their rule, any dynamic value);
+  href/src URL values (query/fragment values, dynamic path segments); dynamic id / name / class / data-* tokens.
 Values shorter than 4 chars and true/false/null/none are ignored. Then every text file of the project (outside
 raw/target/.git/node_modules/.venv/__pycache__) is searched for each value, raw or JSON/HTML/XML/URL-escaped.
 Findings name the file and `recorded value #k (length n)`; the value itself is never printed.
@@ -50,6 +51,7 @@ _XPATH_LIST_FIELDS = ("allPossibleXPaths",)
 _URL_FIELDS = ("URL",)
 _TEXT_ATTRS = afcore.TEXT_ATTRS
 _URL_ATTRS = frozenset(("href", "src"))
+_TOKEN_ATTRS = frozenset(("id", "name", "class"))  # dynamic whitespace-separated tokens collected
 SAFELINKS_HOST = "safelinks.protection.outlook.com"
 _SAFELINKS_HOST = SAFELINKS_HOST
 # The same set XPath strategies may use (spec 12), and aria-*.
@@ -284,12 +286,20 @@ def _collect_url(out, url, depth=0):
 
 # ---------------------------------------------------------------- HTML
 
-class _PageParser(html.parser.HTMLParser):
-    """Collect (innermost tag, text) for text nodes and (tag, attrs) per element; skip script/style/comments."""
+class PageParser(html.parser.HTMLParser):
+    """Collect (innermost tag, text) for text nodes and (tag, attrs) per element; skip script/style/comments.
+
+    Public so sanitize_html.py subclasses it: the open-element stack (and so the tag a text node belongs to) is
+    the same for the gate and the sanitizer, also on malformed HTML.
+    """
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.stack, self.texts, self.elements = [], [], []
+
+    def current_tag(self):
+        """The innermost open element ('' at top level): the tag classify_text sees for a text node."""
+        return self.stack[-1] if self.stack else ""
 
     def handle_starttag(self, tag, attrs):
         self.elements.append((tag, attrs))
@@ -305,14 +315,17 @@ class _PageParser(html.parser.HTMLParser):
                 pass
 
     def handle_data(self, data):
-        tag = self.stack[-1] if self.stack else ""
+        tag = self.current_tag()
         if tag in _SKIP_TEXT or not data.strip():
             return
         self.texts.append((tag, data.strip()))
 
 
+_PageParser = PageParser
+
+
 def _parse_html(text):
-    p = _PageParser()
+    p = PageParser()
     p.feed(text)
     p.close()
     return p
@@ -382,16 +395,13 @@ def collect_from_html(text):
         for k, v in attrs:
             if v is None:
                 continue
-            if k == "value":
+            # one predicate for every attribute (ruling 2026-11-22): @value, text-like attributes the text rule
+            # replaces, @role / @for that fail their rule, and any dynamic value are recorded data
+            if afcore.attr_literal_kind(k, v, tag) == "data":
                 _add(out, v)
-            elif k in _TEXT_ATTRS:
-                if afcore.classify_text(tag, v) == "replace":
-                    _add(out, v)
-            elif k in _URL_ATTRS:
+            if k in _URL_ATTRS:
                 _collect_url(out, v)
-            elif k == "id" or k.startswith("data-"):
-                _add_dynamic(out, v)
-            elif k == "class":
+            elif k in _TOKEN_ATTRS or k.startswith("data-"):
                 _add_dynamic(out, v, whole=False)
     for tag, t in p.texts:
         if afcore.classify_text(tag, t) == "replace":

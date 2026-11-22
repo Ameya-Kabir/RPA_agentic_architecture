@@ -109,9 +109,11 @@ drop `<script>` bodies and comments.
   `is_dynamic_id`; `linkText` visible text (all of it); dynamic `id`/`name`/`className` values and tokens;
   `stepName`s that `safe_step_name` rejects; URL query and fragment values (decoded and raw; Safe Links unwrapped
   and its own query values collected) and dynamic URL path / route-fragment segments.
-- HTML: `value` attributes; text nodes `classify_text` replaces (also whitespace-collapsed);
-  `title`/`aria-label`/`alt`/`placeholder` text the text rule replaces; `href`/`src` query values; dynamic
-  `id`/class-token/`data-*` values.
+- HTML: text nodes `classify_text` replaces (also whitespace-collapsed); every attribute value
+  `afcore.attr_literal_kind` calls data (`value`, text-like attributes the text rule replaces, `role`/`for` values
+  that fail their rule, any dynamic value); `href`/`src` query/fragment values and dynamic path segments; dynamic
+  `id`/`name`/class/`data-*` tokens. `sanitize_html.py` uses the same parser and predicates, so a sanitized page
+  always passes the gate run on its raw page.
 - Values of ≥ 4 chars (not `true/false/null/none`) are searched in every other text file of the project, raw and
   JSON-escaped (ASCII and non-ASCII), HTML/XML-escaped and URL-encoded (`quote`, `quote_plus`). The scan skips
   `target`, `.git`, `raw`, `node_modules`, `.venv`, `__pycache__`.
