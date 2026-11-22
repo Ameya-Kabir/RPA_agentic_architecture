@@ -154,6 +154,39 @@ class AttributeTests(unittest.TestCase):
         self.assertEqual(counts["parity_dropped"], 3)  # id, class token, th text: kept by the rules, not by parity
         self.assertEqual(sh.sanitize_html("<label>User ID</label>")[1]["parity_dropped"], 0)
 
+    def test_encoded_forms_of_collected_values_dropped(self):
+        # fix round 1 (review probe 1): URL-encoded forms of a collected value are caught too
+        out, counts = sh.sanitize_html('<td>Jane Roe</td><input id="Jane%20Roe" name="Jane+Roe">'
+                                       '<input id="Jane&amp;#x20;Roe" name="ok"><label for="Jane%20Roe">Who</label>')
+        self.assertNotIn("Jane", out)
+        self.assertIn('<input name="ok">', out)
+        self.assertEqual(counts["parity_dropped"], 4)
+
+    def test_escaped_forms_of_collected_values_replaced(self):
+        # fix round 1 (review probe 2): an HTML-escaped form in kept text is caught too
+        out, counts = sh.sanitize_html("<td>Kim &amp; Lee</td><label>Kim &amp;amp; Lee</label>"
+                                       "<label>Kim &amp;amp;amp; Lee</label><th title='Kim &amp;amp; Lee'>x</th>")
+        self.assertNotIn("Kim", out)
+        self.assertEqual(out.count("<label>[text]</label>"), 2)
+        self.assertIn("<th>", out)
+        self.assertEqual(counts["parity_dropped"], 3)
+
+    def test_unlisted_aria_follows_text_rule(self):
+        out = san("<div aria-braillelabel='Jane Roe' aria-foo='Kim Lee' aria-expanded='false'>x</div>"
+                  "<button aria-braillelabel='Close' aria-keyshortcuts='Alt Shift'>Go</button>")
+        self.assertIn('<div aria-expanded="false">', out)
+        self.assertIn('<button aria-braillelabel="Close" aria-keyshortcuts="Alt Shift">', out)
+        for gone in ("Jane Roe", "Kim Lee", "aria-foo"):
+            self.assertNotIn(gone, out)
+
+    def test_test_hook_with_whitespace_dropped(self):
+        out = san("<div data-testid='Rowan Pike' data-qa='inbox-row'>x</div>")
+        self.assertEqual(out, '<div data-qa="inbox-row">[text]</div>')
+
+    def test_duplicate_attribute_first_occurrence_wins(self):
+        self.assertEqual(san('<input id="row 12345" id="ok">'), "<input>")
+        self.assertEqual(san('<input id="ok" id="row 12345">'), '<input id="ok">')
+
     def test_bare_and_duplicate_attributes(self):
         out = san("<input id='a' id='b' disabled name><div class='x' class='y'>z</div>")
         self.assertIn('<input id="a" name="">', out)
@@ -228,6 +261,18 @@ class LeakParityTests(unittest.TestCase):
             with self.subTest(page=name):
                 values = self.place(name, read_fixture(name))
                 self.assertGreater(len(values), 5)
+                self.assertEqual(leak_check.scan(self.tmp, values), [])
+
+    def test_review_probes_pass_leak_check(self):
+        # fix round 1: both review probes, and the unlisted-aria / test-hook cases, end to end through scan
+        probes = {"probe1.html": '<td>Jane Roe</td><input id="Jane%20Roe" name="Jane+Roe">',
+                  "probe2.html": "<td>Kim &amp; Lee</td><label>Kim &amp;amp; Lee</label>",
+                  "aria.html": "<div aria-braillelabel='Rowan Pike' aria-brailleroledescription='Ivy Moss'>x</div>"
+                               "<div data-testid='Zoe Hart'>y</div>"}
+        for name, html in probes.items():
+            with self.subTest(probe=name):
+                values = self.place(name, html)
+                self.assertTrue(values)
                 self.assertEqual(leak_check.scan(self.tmp, values), [])
 
     def test_raw_copy_outside_raw_is_caught(self):

@@ -18,7 +18,9 @@ import leak_check  # noqa: E402
 # Test-hook data-* attributes are locator attributes (ruling 2026-11-22); any other data-* literal is data.
 STABLE_ATTRS = frozenset(("placeholder", "name", "id", "title", "type", "alt", "value", "for",
                           "role")) | afcore.TEST_HOOK_ATTRS
-# CSS: the XPath allowlist without text-like/data attributes (the gate's stable set, leak_check.css_attr_is_stable).
+# CSS: id, name, type, for, role and the test-hook data-* attributes; plus the token ARIA attributes
+# (afcore.ARIA_TOKEN_ATTRS) in css_ok. No text-like attribute (afcore.is_text_attr), no other data-*. A subset of
+# the gate's stable set (leak_check.css_attr_is_stable), whose literals the gate still checks.
 CSS_ATTRS = frozenset(("id", "name", "type", "for", "role")) | afcore.TEST_HOOK_ATTRS
 CSS_BRACKET_RE = re.compile(r"\[[^\]]*\]")
 CSS_FUNC_OK_RE = re.compile(r":(?:not|nth-child)$")
@@ -92,7 +94,7 @@ def parameterize_text(strategy, tag, used, names=None, base=None):
             data = afcore.classify_text(ptag, lit) == "replace"
         else:
             data = afcore.attr_literal_kind(attr, lit, ptag) == "data"
-        if attr is None or attr == "value" or attr in afcore.TEXT_ATTRS:  # text-like data is parameterized
+        if attr is None or attr == "value" or afcore.is_text_attr(attr):  # text-like data is parameterized
             if not data:
                 kept = True
             elif lit not in [r for r, _ in replace]:
@@ -134,8 +136,9 @@ def _xpath_rank(item):
 # ------------------------------------------------------------------ CSS
 
 def css_ok(css, tag, taint=None):
-    """An allowlist (C1): every [attr] is id, name, type, for, role or a non-text aria-*, and
-    afcore.attr_literal_kind keeps its literal (no data characters, not tainted); every class/id token neither
+    """An allowlist (C1): every [attr] is in CSS_ATTRS (id, name, type, for, role, a test-hook data-*) or
+    afcore.ARIA_TOKEN_ATTRS, and afcore.attr_literal_kind keeps its literal (no data characters, not tainted;
+    test-hook values without whitespace); every class/id token neither
     dynamic nor tainted; no nth-of-type; fully parsed; outside brackets no quote and no function other than
     :not( / :nth-child( (OOS1: :has-text, :-soup-contains)."""
     if not css or "nth-of-type" in css or ":contains(" in css or afcore.is_dynamic_id(css):
@@ -144,7 +147,7 @@ def css_ok(css, tag, taint=None):
     if len(lits) != css.count("[") or css.count("]") != css.count("["):
         return False
     for attr, ctag, lit in lits:
-        if not (attr in CSS_ATTRS or (attr.startswith("aria-") and attr not in afcore.TEXT_ATTRS)):
+        if not (attr in CSS_ATTRS or attr in afcore.ARIA_TOKEN_ATTRS):
             return False
         if lit is not None and (afcore.attr_literal_kind(attr, lit, ctag) != "keep" or DATA_CHARS_RE.search(lit)
                                 or (taint is not None and taint.hit(lit))):

@@ -264,6 +264,22 @@ class CollectHtmlTests(unittest.TestCase):
             "<td data-cy='name-cell' data-automation-id='cell' data-test='c' data-test-id='cell-a'>x</td></tr>")
         self.assertEqual(got, {"Rowan Pike", "referral", "row_88213"})
 
+    def test_html_unlisted_aria_is_text(self):
+        got = leak_check.collect_from_html(
+            "<div aria-braillelabel='Jane Roe' aria-brailleroledescription='Kim Lee' aria-foo='Rowan Pike'"
+            " aria-keyshortcuts='Alt Shift' aria-expanded='false' aria-controls='panelMain'>x</div>"
+            "<button aria-braillelabel='Close Dialog' data-testid='Ivy Moss'>Close</button>")
+        self.assertEqual(got, {"Jane Roe", "Kim Lee", "Rowan Pike", "Alt Shift", "Ivy Moss"})
+
+    def test_journey_unlisted_aria_is_text(self):
+        got = leak_check.collect_from_journey(journey(
+            event(tagName="DIV", allPossibleXPaths=["//div[@aria-braillelabel='Jane Roe']",
+                                                   "//div[@aria-controls='panelMain']"]),
+            event(tagName="DIV", cssSelector="div[aria-foo='Kim Lee']"),
+            event(tagName="BUTTON", cssSelector="button[aria-braillelabel='Close Dialog']")))
+        self.assertEqual(got, {"Jane Roe", "Kim Lee"})
+        self.assertEqual([k for k, _, _ in leak_check.xpath_literals("//div[@aria-foo='x']", "div")], ["text"])
+
     def test_journey_data_attributes_are_data_unless_test_hook(self):
         got = leak_check.collect_from_journey(journey(
             event(tagName="DIV", allPossibleXPaths=["//div[@data-kind='referral']", "//button[@data-testid='save']",

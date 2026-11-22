@@ -62,6 +62,16 @@ class LocatorRulesTests(unittest.TestCase):
         self.assertEqual(lr.sanitize_url("https://h.example.test/p/48213;s=1/v?q=1#f"),
                          "https://h.example.test/p/{id}/v")
 
+    def test_unlisted_aria_is_text(self):
+        # fix round 1: only ARIA_TOKEN_ATTRS are CSS attributes; any other aria-* literal is text (parameterized)
+        self.assertTrue(lr.css_ok("div[aria-controls='panelMain'][aria-expanded=false]", "div"))
+        self.assertFalse(lr.css_ok("button[aria-braillelabel='Close']", "button"))
+        self.assertFalse(lr.css_ok("div[aria-foo=x]", "div"))
+        s, n = lr.parameterize_text({"by": "xpath", "value": "//div[@aria-braillelabel='Jane Roe']"}, "div", set())
+        self.assertEqual((s["value"], n), ("//div[@aria-braillelabel='${row_key}']", "row_key"))
+        self.assertIsNone(lr.parameterize_text({"by": "xpath", "value": "//div[@data-testid='Rowan Pike']"},
+                                               "div", set())[0])
+
     def test_test_hook_attributes_allowed_other_data_dropped(self):
         # ruling 2026-11-22: test-hook data-* attributes are locator attributes, any other data-* literal is data
         self.assertTrue(lr.css_ok("button[data-testid='login-btn']", "button"))

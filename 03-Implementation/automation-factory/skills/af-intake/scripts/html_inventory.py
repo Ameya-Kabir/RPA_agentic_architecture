@@ -25,8 +25,8 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from locator_rules import DATA_CHARS_RE, MAX_STRATEGIES, STABLE_ATTRS, Taint, css_ok  # noqa: E402
-from sanitize_html import TEXT_MARK, sanitize_html  # noqa: E402
+from locator_rules import DATA_CHARS_RE, MAX_STRATEGIES, STABLE_ATTRS, css_ok  # noqa: E402
+from sanitize_html import TEXT_MARK, parity_hit, parity_taint, sanitize_html  # noqa: E402,F401
 import afcore  # noqa: E402  (on sys.path via locator_rules)
 import leak_check  # noqa: E402
 import locmatch  # noqa: E402
@@ -101,11 +101,14 @@ def _literal_ok(attr, lit, tag):
 
 
 def strategy_ok(strategy, tag, taint=None):
-    """True when a proposed strategy carries no recorded data (the converters' rules, checked again here)."""
+    """True when a proposed strategy carries no recorded data (the converters' rules, checked again here).
+
+    `taint` is sanitize_html.parity_taint of the input page; parity_hit also catches encoded forms.
+    """
     by, v = strategy.get("by"), strategy.get("value")
     if by == "index":
         return tag in FRAME_TAGS and isinstance(v, int) and v >= 0
-    if not isinstance(v, str) or not v or (taint is not None and taint.hit(v, exact=True)):
+    if not isinstance(v, str) or not v or (taint is not None and parity_hit(taint, v)):
         return False
     if by in ("id", "name"):
         return (afcore.attr_literal_kind(by, v, tag) == "keep" and not UNSAFE_RE.search(v)
@@ -158,7 +161,7 @@ def suggest(tag, attrs, text="", frame_index=None, taint=None):
 def inventory(html):
     """[{"tag", "attrs", "suggested"}] for the interactive elements of sanitize_html(html), in document order."""
     clean, _ = sanitize_html(html)
-    taint = Taint(leak_check.collect_from_html(html or ""))
+    taint = parity_taint(html)
     out, frames = [], 0
     for n in _parse(clean):
         tag, attrs = n["tag"], n["attrs"]
@@ -239,8 +242,9 @@ def check_locators(stepdoc, html, module_id):
 # ------------------------------------------------------------------ CLI
 
 def _under_sanitized(path):
+    """Under a sanitized/ folder and not under (or holding) any raw/ folder."""
     parts = os.path.normcase(os.path.dirname(os.path.abspath(path))).replace("\\", "/").split("/")
-    return "sanitized" in parts
+    return "sanitized" in parts and "raw" not in parts
 
 
 def _exit_code(findings):

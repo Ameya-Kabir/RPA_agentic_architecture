@@ -12,9 +12,11 @@ Rules (one predicate each, shared with leak_check.py so the gate and the sanitiz
   attributes by the text rule, role/for by their rules, no dynamic value); class keeps its non-dynamic tokens;
   href/src and `value` stay with their value cleared (=""); every other data-* and every other attribute is
   dropped (ruling 2026-11-22: free-form data-* values and URL path slugs can carry names).
-- Safety net: a kept text, attribute value or class token that still contains a value leak_check collects from the
-  same page is replaced / dropped (counted as parity_dropped), so the sanitized copy always passes the gate run on
-  the raw page.
+- Safety net (parity): a kept text, attribute value or class token is replaced / dropped (counted as
+  parity_dropped) when it, or its URL-decoded (unquote_plus) or HTML-unescaped form (repeated until stable, at
+  most 3 times), contains any form leak_check.scan searches (leak_check.search_forms: raw, JSON-, HTML/XML- and
+  URL-escaped) of a value the gate collects from the same raw page. So the sanitized copy always passes the gate
+  run on the raw page.
 Output is counts only; nothing from the page is printed. Exit 0 written, 1 refused or failed.
 """
 import argparse
@@ -22,6 +24,7 @@ import html as htmlmod
 import os
 import re
 import sys
+import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from locator_rules import Taint  # noqa: E402
@@ -34,6 +37,30 @@ CLEARED_ATTRS = frozenset(("value", "href", "src"))  # kept as attribute, value 
 DROP_ELEMENTS = frozenset(("script", "style"))
 TEXT_MARK = "[text]"
 _NAME_RE = re.compile(r"[a-z][a-z0-9_.:-]*")
+_MAX_UNESCAPE = 3
+
+
+def parity_taint(raw_html):
+    """Taint over every search form (leak_check.search_forms) of every value the gate collects from the page."""
+    return Taint({f for v in leak_check.collect_from_html(raw_html or "") for f in leak_check.search_forms(v)})
+
+
+def decoded_forms(s):
+    """`s`, its unquote_plus form, and its html.unescape forms (until stable, at most 3), each also unquoted."""
+    out = {s, urllib.parse.unquote_plus(s)}
+    cur = s
+    for _ in range(_MAX_UNESCAPE):
+        nxt = htmlmod.unescape(cur)
+        if nxt == cur:
+            break
+        cur = nxt
+        out.update((cur, urllib.parse.unquote_plus(cur)))
+    return out
+
+
+def parity_hit(taint, s):
+    """True when `s` (or a decoded form of it) contains a search form of a collected value (case-sensitive)."""
+    return any(taint.hit(f, exact=True) for f in decoded_forms(s or ""))
 
 
 def keep_attribute(tag, name, value):
@@ -63,7 +90,7 @@ class _Sanitizer(leak_check.PageParser):
         self.counts = {"text_replaced": 0, "values_cleared": 0, "scripts_dropped": 0, "parity_dropped": 0}
 
     def _tainted(self, s):
-        if self.taint.hit(s, exact=True):
+        if parity_hit(self.taint, s):
             self.counts["parity_dropped"] += 1
             return True
         return False
@@ -84,10 +111,10 @@ class _Sanitizer(leak_check.PageParser):
         for k, v in attrs:
             if k in seen or not _NAME_RE.fullmatch(k or ""):
                 continue
+            seen.add(k)  # the first occurrence decides, whether it is kept or dropped
             kept = self._parity(k, keep_attribute(tag, k, v))
             if kept is None:
                 continue
-            seen.add(k)
             if k == "value" and v:
                 self.counts["values_cleared"] += 1
             parts.append('%s="%s"' % (k, htmlmod.escape(kept, quote=True)))
@@ -145,7 +172,7 @@ class _Sanitizer(leak_check.PageParser):
 def sanitize_html(html):
     """(sanitized html, counts {"text_replaced", "values_cleared", "scripts_dropped", "parity_dropped"})."""
     html = (html or "").lstrip("\ufeff")
-    taint = Taint(leak_check.collect_from_html(html))
+    taint = parity_taint(html)
     p = _Sanitizer(taint)
     p.feed(html)
     p.close()

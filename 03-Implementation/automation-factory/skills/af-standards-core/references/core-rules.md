@@ -91,6 +91,13 @@ Sanitizers and `leak_check.py` both call these; nothing re-implements them.
   (`//td[contains(text(),'${row_key}')]`, `row_key` becomes a step input); if nothing parameterizable remains,
   the strategy is dropped.
 - An attribute literal that `is_dynamic_id` is never kept. `@value` literals are always recorded data.
+- Text-like attributes (`afcore.is_text_attr`): `title`, `alt`, `placeholder`, and every `aria-*` attribute that is
+  not in `afcore.ARIA_TOKEN_ATTRS` (a closed allowlist of enumerated, numeric and id-reference ARIA attributes such
+  as `aria-expanded`, `aria-controls`, `aria-describedby`, `aria-rowindex`). So `aria-label`, `aria-valuetext`,
+  `aria-braillelabel`, `aria-keyshortcuts` and any future ARIA attribute follow the text rule.
+- `@role` literals are kept only when every token is a WAI-ARIA role; `@for` only when it looks like an element id;
+  a `data-*` literal only when the attribute is a test hook (`afcore.TEST_HOOK_ATTRS`) and the value has no
+  whitespace. Everything else in these attributes is recorded data (one predicate: `afcore.attr_literal_kind`).
 - `stepName` is used for names and descriptions only when `safe_step_name` returns it; otherwise the name falls
   back to `id` → `name` → `<tag>_<n>`.
 - Strategy values may contain `${param}`; generators resolve them at run time.
@@ -100,7 +107,9 @@ Sanitizers and `leak_check.py` both call these; nothing re-implements them.
 Keep tags and the attributes locators use (`id, name, class, type, role, aria-*, title, placeholder, for`, the
 test-hook attributes `data-testid, data-test, data-test-id, data-qa, data-cy, data-automation-id`
 (`afcore.TEST_HOOK_ATTRS`), and `href`/`src` with their value cleared); clear `value` attributes; every kept value
-must pass `afcore.attr_literal_kind` as "keep"; drop `id`/`class` tokens/test-hook values that `is_dynamic_id`;
+must pass `afcore.attr_literal_kind` as "keep" (text-like `aria-*` by the text rule, token `aria-*` only when not
+dynamic); drop `id`/`class` tokens/test-hook values that `is_dynamic_id`; with a duplicated attribute the first
+occurrence decides;
 drop every other `data-*` attribute (its value is recorded data); keep text only where `classify_text` keeps it,
 replace every other text node with `[text]`; drop `<script>`/`<style>` bodies and comments. Free-form `data-*`
 values and URL path slugs can carry names; journeys, not captured HTML, supply href-based locators. The same
@@ -117,9 +126,12 @@ test-hook names are locator attributes on the journey side (XPath/CSS allowlist,
 - HTML: text nodes `classify_text` replaces (also whitespace-collapsed); every attribute value
   `afcore.attr_literal_kind` calls data (`value`, text-like attributes the text rule replaces, `role`/`for` values
   that fail their rule, every `data-*` that is not a test hook, any dynamic value); `href`/`src` query/fragment
-  values and dynamic path segments; dynamic
-  `id`/`name`/class/`data-*` tokens. `sanitize_html.py` uses the same parser and predicates, so a sanitized page
-  always passes the gate run on its raw page.
+  values and dynamic path segments; dynamic `id`/`name`/class/`data-*` tokens.
+- `sanitize_html.py` uses the same parser and predicates, plus a parity safety net: a kept text, attribute value
+  or class token is replaced or dropped (counted as `parity_dropped`) when it, or its URL-decoded or HTML-unescaped
+  form, contains any form the scan searches for (`leak_check.search_forms`) of a value collected from the same raw
+  page. So a sanitized page always passes the gate run on its raw page. `html_inventory.py` applies the same check
+  to every strategy it proposes.
 - Values of ≥ 4 chars (not `true/false/null/none`) are searched in every other text file of the project, raw and
   JSON-escaped (ASCII and non-ASCII), HTML/XML-escaped and URL-encoded (`quote`, `quote_plus`). The scan skips
   `target`, `.git`, `raw`, `node_modules`, `.venv`, `__pycache__`.

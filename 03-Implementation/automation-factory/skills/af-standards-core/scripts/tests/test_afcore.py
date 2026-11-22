@@ -165,6 +165,28 @@ class AfcoreTests(unittest.TestCase):
             self.assertEqual(k(attr, "login-btn", "button"), "keep", attr)
             self.assertEqual(k(attr, "row-48213", "tr"), "data", attr)
         self.assertEqual(k("DATA-TESTID", "save", "button"), "keep")
+        # test-hook values hold no whitespace (fix round 1)
+        self.assertEqual(k("data-testid", "Rowan Pike", "div"), "data")
+        self.assertEqual(k("data-qa", "save\tnote", "button"), "data")
+
+    def test_aria_token_allowlist_other_aria_is_text(self):
+        # ruling 2026-11-22 (fix round 1): a closed allowlist of token ARIA attributes; any other aria-* is text
+        names = ("activedescendant atomic autocomplete busy checked colcount colindex colspan controls current "
+                 "describedby details disabled dropeffect errormessage expanded flowto grabbed haspopup hidden invalid "
+                 "labelledby level live modal multiline multiselectable orientation owns posinset pressed readonly "
+                 "relevant required rowcount rowindex rowspan selected setsize sort valuemax valuemin valuenow").split()
+        self.assertEqual(afcore.ARIA_TOKEN_ATTRS, frozenset("aria-" + n for n in names))
+        k = afcore.attr_literal_kind
+        for attr in ("aria-braillelabel", "aria-brailleroledescription", "aria-keyshortcuts", "aria-foo",
+                     "aria-label", "aria-valuetext", "ARIA-BrailleLabel", "title", "alt", "placeholder"):
+            self.assertTrue(afcore.is_text_attr(attr), attr)
+            self.assertEqual(k(attr, "Jane Roe", "div"), "data", attr)
+            self.assertEqual(k(attr, "Close", "button"), "keep", attr)
+        for attr in ("aria-expanded", "aria-controls", "aria-describedby", "aria-rowindex", "id", "role"):
+            self.assertFalse(afcore.is_text_attr(attr), attr)
+        self.assertEqual(k("aria-expanded", "false", "div"), "keep")
+        self.assertEqual(k("aria-controls", "panelMain", "div"), "keep")
+        self.assertEqual(k("aria-controls", "panel_88213", "div"), "data")
         for attr in ("data-kind", "data-patient", "data-key", "data-label", "data-"):
             self.assertEqual(k(attr, "referral", "div"), "data", attr)
 

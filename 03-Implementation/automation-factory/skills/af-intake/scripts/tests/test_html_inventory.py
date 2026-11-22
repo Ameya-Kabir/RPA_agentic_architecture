@@ -114,6 +114,21 @@ class InventoryTests(unittest.TestCase):
         # a kept value that is not a safe locator literal (whitespace) is listed but never proposed
         self.assertNotIn("first last", json.dumps([e["suggested"] for e in inv]))
 
+    def test_encoded_forms_never_listed_or_suggested(self):
+        # fix round 1 (review probes): nothing encoded from a collected value reaches the inventory
+        raw = ('<td>Jane Roe</td><input id="Jane%20Roe" name="Jane+Roe" type="text">'
+               '<td>Kim &amp; Lee</td><button title="Kim &amp;amp; Lee">Kim &amp;amp; Lee</button>'
+               "<div role='button' aria-braillelabel='Rowan Pike' data-testid='Ivy Moss'>Go</div>")
+        dumped = json.dumps(hi.inventory(raw))
+        for v in ("Jane", "Kim", "Rowan", "Ivy"):
+            self.assertNotIn(v, dumped)
+
+    def test_strategy_ok_uses_encoded_forms(self):
+        taint = hi.parity_taint("<td>Jane Roe</td>")
+        self.assertFalse(hi.strategy_ok({"by": "id", "value": "Jane%20Roe"}, "input", taint))
+        self.assertFalse(hi.strategy_ok({"by": "name", "value": "Jane+Roe"}, "input", taint))
+        self.assertTrue(hi.strategy_ok({"by": "id", "value": "userBox"}, "input", taint))
+
     def test_suggestions_are_checked_by_the_rules(self):
         # values a sanitized page may still hold but a strategy must not: quotes, data characters
         inv = hi.inventory("<input id=\"it's\" name='a@b' class='ok-1 x'><button type='a=b'>Go</button>")
@@ -221,6 +236,15 @@ class CliTests(unittest.TestCase):
         self.assertIn("sanitized", out)
         self.assertNotIn("Jane Roe", out)
         self.assertNotIn(self.tmp, out)
+
+    def test_refuses_raw_component_around_sanitized(self):
+        # fix round 1: a sanitized/ folder inside (or holding) a raw/ folder is still raw
+        for rel in ("01-Resources/raw/sanitized/p.html", "raw/x/sanitized/p.html", "sanitized/raw/p.html"):
+            p = self.write(rel, read_fixture("page_table.html"))
+            code, out = self.run_cli(p)
+            self.assertEqual(code, 1, rel)
+            self.assertIn("refused", out)
+            self.assertNotIn("Jane Roe", out)
 
     def test_allow_raw_prints_counts_only(self):
         raw = self.write("01-Resources/raw/p.html", read_fixture("page_table.html"))

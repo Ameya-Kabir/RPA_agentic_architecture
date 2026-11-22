@@ -128,8 +128,17 @@ def is_valid_owner_literal(value):
 # Test-hook data-* attributes (ruling 2026-11-22): the only data-* attributes a locator may use; any other data-*
 # value is recorded data (free-form data-* values can carry names).
 TEST_HOOK_ATTRS = frozenset(("data-testid", "data-test", "data-test-id", "data-qa", "data-cy", "data-automation-id"))
+# Named text-like attributes. Every aria-* attribute NOT in ARIA_TOKEN_ATTRS is text-like too (is_text_attr).
 TEXT_ATTRS = frozenset(("title", "alt", "placeholder", "aria-label", "aria-valuetext", "aria-description",
-                        "aria-placeholder", "aria-roledescription"))
+                        "aria-placeholder", "aria-roledescription", "aria-braillelabel",
+                        "aria-brailleroledescription", "aria-keyshortcuts"))
+# Ruling 2026-11-22 (fix round 1): a closed allowlist of enumerated, numeric and id-reference ARIA attributes. Any
+# other aria-* (label, valuetext, description, braille*, keyshortcuts, future ones) is text-like.
+ARIA_TOKEN_ATTRS = frozenset("aria-" + n for n in (
+    "activedescendant atomic autocomplete busy checked colcount colindex colspan controls current describedby "
+    "details disabled dropeffect errormessage expanded flowto grabbed haspopup hidden invalid labelledby level live "
+    "modal multiline multiselectable orientation owns posinset pressed readonly relevant required rowcount rowindex "
+    "rowspan selected setsize sort valuemax valuemin valuenow").split())
 # WAI-ARIA 1.2 non-abstract roles.
 ARIA_ROLES = frozenset((
     "alert alertdialog application article banner blockquote button caption cell checkbox code columnheader "
@@ -141,20 +150,27 @@ ARIA_ROLES = frozenset((
     "toolbar tooltip tree treegrid treeitem").split())
 
 
+def is_text_attr(attr):
+    """True for a text-like attribute: TEXT_ATTRS, or any aria-* attribute not in ARIA_TOKEN_ATTRS."""
+    a = (attr or "").lower()
+    return a in TEXT_ATTRS or (a.startswith("aria-") and a not in ARIA_TOKEN_ATTRS)
+
+
 def attr_literal_kind(attr, value, tag):
     """'keep' when an attribute literal may stay in a locator, 'data' when it is recorded data.
 
-    @value is always data; any dynamic value is data; text-like attributes (TEXT_ATTRS) follow classify_text with
-    `tag`; @role is kept only when every whitespace-separated token is an ARIA_ROLES token (case-insensitive);
-    @for only when it looks like an element id (no whitespace); a data-* attribute only when it is a test hook
-    (TEST_HOOK_ATTRS). Other attributes: data only when dynamic.
+    @value is always data; any dynamic value is data; text-like attributes (is_text_attr: TEXT_ATTRS and every
+    aria-* not in ARIA_TOKEN_ATTRS) follow classify_text with `tag`; @role is kept only when every
+    whitespace-separated token is an ARIA_ROLES token (case-insensitive); @for only when it looks like an element id
+    (no whitespace); a data-* attribute only when it is a test hook (TEST_HOOK_ATTRS) whose value has no
+    whitespace. Other attributes: data only when dynamic.
     """
     a, v = (attr or "").lower(), value if isinstance(value, str) else ""
     if a == "value" or is_dynamic_id(v):
         return "data"
-    if a.startswith("data-") and a not in TEST_HOOK_ATTRS:
-        return "data"
-    if a in TEXT_ATTRS:
+    if a.startswith("data-"):
+        return "keep" if a in TEST_HOOK_ATTRS and v.strip() and not any(c.isspace() for c in v) else "data"
+    if is_text_attr(a):
         return "keep" if classify_text(tag, v) == "keep" else "data"
     if a == "role":
         toks = v.split()

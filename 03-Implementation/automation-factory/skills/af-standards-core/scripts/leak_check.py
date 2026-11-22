@@ -107,12 +107,12 @@ def _add_dynamic(out, value, whole=True):
 def xpath_literals(xpath, default_tag):
     """Yield (kind, tag, literal) for each quoted literal inside a predicate of `xpath`.
 
-    kind: "text" for text()/./normalize-space literals and text-like attributes (afcore.TEXT_ATTRS); "value" for
+    kind: "text" for text()/./normalize-space literals and text-like attributes (afcore.is_text_attr); "value" for
     @value; "attr" for other attribute literals.
     tag is the step name owning the innermost predicate; '*' or none falls back to `default_tag`.
     """
     for attr, tag, lit in xpath_attr_literals(xpath, default_tag):
-        kind = "text" if attr is None or attr in _TEXT_ATTRS else ("value" if attr == "value" else "attr")
+        kind = "text" if attr is None or afcore.is_text_attr(attr) else ("value" if attr == "value" else "attr")
         yield kind, tag, lit
 
 
