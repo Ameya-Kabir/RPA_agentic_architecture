@@ -558,9 +558,13 @@ against the real system (owner's action, UAT first).
   then reduced the same way; `linkText` HTML is reduced to its visible text when `classify_text("a", …)` keeps it,
   else dropped (with the rule below, link text is never kept, so it is always dropped).
 - **HTML sanitizing** (`sanitize_html.py`): keep tags and attributes used by locators (`id, name, class, type, role,
-  aria-*, data-*, title, placeholder, for, href` path only, `src` path only); clear `value` attributes; drop any
-  `id`/`class` token/`data-*` value that `is_dynamic_id`; keep text only where `classify_text` keeps it; replace every
-  other text node with `[text]`; drop `<script>` bodies and comments.
+  aria-*, title, placeholder, for`, the test-hook attributes `data-testid, data-test, data-test-id, data-qa, data-cy,
+  data-automation-id`, and `href`/`src` with their value **cleared**); clear `value` attributes; every attribute value
+  must pass `afcore.attr_literal_kind` as "keep"; drop any `id`/`class` token/test-hook value that `is_dynamic_id`;
+  every other `data-*` attribute is dropped and its value is recorded data (collected by the gate); keep text only
+  where `classify_text` keeps it; replace every other text node with `[text]`; drop `<script>`/`<style>` bodies and
+  comments. (Ruling 2026-11-22: free-form `data-*` values and URL path slugs can carry names; journeys, not
+  captured HTML, supply href-based locators.)
 - **Link text is data (ruling 2026-11-17).** `<a>` is **not** a keep tag: in the target portals patient rows are
   links, so a short, digit-free link text ("Jane Roe") is indistinguishable from a UI label ("LOG IN"). Link-based
   locators therefore become parameterized (`//a[text()='${link_text}']`); the owner marks a parameter `literal` when
