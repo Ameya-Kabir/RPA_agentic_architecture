@@ -16,8 +16,10 @@ import afcore  # noqa: E402
 import leak_check  # noqa: E402
 
 STABLE_ATTRS = frozenset(("placeholder", "name", "id", "title", "type", "alt", "value", "for", "role"))
-# CSS: the XPath allowlist without text-like/data attributes, and within the gate's stable set (leak_check).
-CSS_ATTRS = frozenset(("id", "name", "type"))
+# CSS: the XPath allowlist without text-like/data attributes (the gate's stable set, leak_check.css_attr_is_stable).
+CSS_ATTRS = frozenset(("id", "name", "type", "for", "role"))
+CSS_BRACKET_RE = re.compile(r"\[[^\]]*\]")
+CSS_FUNC_OK_RE = re.compile(r":(?:not|nth-child)$")
 ATTR_RE = re.compile(r"@([\w:.-]+)")
 LIT_RE = re.compile(r"'[^']*'|\"[^\"]*\"")
 ANCHOR_RE = re.compile(r"(?:^|/)\s*(?:[\w-]+::)?[A-Za-z_][\w.-]*\s*(?=[\[/)\]]|$)")
@@ -53,7 +55,7 @@ class Taint:
         self.idx = ({}, {})  # prefix of MIN_LEN -> length -> values (folded, exact)
         for v in values:
             v = v.strip()
-            if len(v) >= leak_check.MIN_LEN:
+            if len(v) >= leak_check.MIN_LEN and v.lower() not in leak_check.IGNORED:
                 for k, w in ((0, v.lower()), (1, v)):
                     self.idx[k].setdefault(w[:leak_check.MIN_LEN], {}).setdefault(len(w), set()).add(w)
 
@@ -108,11 +110,13 @@ def parameterize_text(strategy, tag, used, names=None, base=None):
     return {"by": "xpath", "value": new}, name
 
 
-def _stable_xpath(x):
-    if not x.startswith(("//", ".//", "(//")) or "[" not in x:
-        return False
+def _attrs_allowed(x):
     attrs = [a.lower() for a in ATTR_RE.findall(LIT_RE.sub("''", x))]
     return all(a in STABLE_ATTRS or a.startswith("aria-") for a in attrs)
+
+
+def _stable_xpath(x):
+    return x.startswith(("//", ".//", "(//")) and "[" in x and _attrs_allowed(x)
 
 
 def _xpath_rank(item):
@@ -124,8 +128,9 @@ def _xpath_rank(item):
 # ------------------------------------------------------------------ CSS
 
 def css_ok(css, tag, taint=None):
-    """An allowlist (C1): every [attr] is id, name, type or aria-* (not aria-label), its literal neither dynamic,
-    data-like nor tainted; every class/id token neither dynamic nor tainted; no nth-of-type; fully parsed."""
+    """An allowlist (C1): every [attr] is id, name, type, for, role or aria-* (not aria-label), its literal neither
+    dynamic, data-like nor tainted; every class/id token neither dynamic nor tainted; no nth-of-type; fully parsed;
+    outside brackets no quote and no function other than :not( / :nth-child( (OOS1: :has-text, :-soup-contains)."""
     if not css or "nth-of-type" in css or ":contains(" in css or afcore.is_dynamic_id(css):
         return False
     lits = list(leak_check.css_literals(css, tag or "*"))
@@ -137,6 +142,9 @@ def css_ok(css, tag, taint=None):
         if lit is not None and (afcore.is_dynamic_id(lit) or DATA_CHARS_RE.search(lit)
                                 or (taint is not None and taint.hit(lit))):
             return False
+    bare = CSS_BRACKET_RE.sub(" ", css)
+    if "'" in bare or '"' in bare or any(not CSS_FUNC_OK_RE.search(bare[:i]) for i, c in enumerate(bare) if c == "("):
+        return False
     for tok in leak_check.css_tokens(css):
         if afcore.is_dynamic_id(tok) or (taint is not None and taint.hit(tok)):
             return False
@@ -247,7 +255,7 @@ def frame_chain(action, taint=None):
     frames = []
     for i in range(max(len(xs), len(idx))):
         s = None
-        if i < len(xs):
+        if i < len(xs) and _attrs_allowed(xs[i]):  # OOS2: the element XPath attribute allowlist
             s, name = parameterize_text({"by": "xpath", "value": xs[i]}, "iframe", set())
             if name or (s is not None and taint is not None and taint.hit(s["value"])):
                 s = None

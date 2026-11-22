@@ -316,7 +316,7 @@ class StrategyTests(unittest.TestCase):
         self.assertIn("| MOD_x | 0 | 0 | 1 |", notes)
 
     def test_css_attribute_outside_allowlist_dropped(self):
-        for css in ("td[abbr='Quinn Vale']", "div[data-name='Rowan Pike']", "td[role='cell']",
+        for css in ("td[abbr='Quinn Vale']", "div[data-name='Rowan Pike']", "td[role='cell_48213']",
                     "span[title='Jane Roe']", "input[value='abcd']", "td[abbr='Kim", "a[href='/x?id=1']"):
             st, _ = j2s.rank_strategies({"tagName": "TD", "cssSelector": css}, set())
             self.assertFalse([s for s in st if s["by"] == "css"], css)
@@ -342,6 +342,51 @@ class StrategyTests(unittest.TestCase):
         self.assertFalse([s for s in strategies(doc) if s["by"] == "css"])
         for v in leak_check.collect_from_journey(j):
             self.assertNotIn(v, text)
+
+    def test_css_role_and_for_are_stable(self):
+        # NB1 probe: a stable [role] literal is neither collected by the gate nor a taint on generic words
+        acts = [{"eventType": "Web Click", "tagName": "SPAN", "absXPath": "html/body/div/span[2]",
+                 "cssSelector": "div[role='button'] > span:nth-of-type(2)"},
+                {"eventType": "Web Click", "tagName": "BUTTON", "absXPath": "html/body/button"},
+                {"eventType": "Web Click", "tagName": "LABEL", "cssSelector": "label[for='chkRemember']",
+                 "absXPath": "html/body/label"},
+                {"eventType": "Web Click", "tagName": "A", "absXPath": "html/body/a", "id": "nav1",
+                 "cssSelector": "a[role='link']"},
+                {"eventType": "Web Click", "tagName": "INPUT", "id": "chkRemember", "absXPath": "html/body/input"}]
+        j = {"URL": "", "actions": acts}
+        doc, notes = j2s.build_stepdoc_from_journeys([("r.json", j)], "Demo")
+        text = json.dumps(doc, indent=2) + notes
+        for v in leak_check.collect_from_journey(j):
+            for form in leak_check.search_forms(v):
+                self.assertNotIn(form, text)
+        self.assertIn({"by": "id", "value": "chkRemember"}, doc["locators"]["LOC_chk_remember"]["strategies"])
+        self.assertIn({"by": "css", "value": "a[role='link']"}, strategies(doc))
+        self.assertEqual(errors(doc), [])
+
+    def test_css_text_pseudo_classes_dropped(self):
+        for css in ("td:has-text('Quinn Vale')", "td:-soup-contains(Quinn Vale)", "td:is(.a)", 'td[name="q"] "x"'):
+            st, _ = j2s.rank_strategies({"tagName": "TD", "cssSelector": css}, set())
+            self.assertFalse([s for s in st if s["by"] == "css"], css)
+        for css in ("li:nth-child(2)", "input:not([type=hidden])"):
+            st, _ = j2s.rank_strategies({"tagName": "INPUT", "cssSelector": css}, set())
+            self.assertEqual(st, [{"by": "css", "value": css}])
+        j = {"URL": "", "actions": [{"eventType": "Web Click", "tagName": "TD", "absXPath": "html/body/td",
+                                     "cssSelector": "td:has-text('Quinn Vale')"}]}
+        doc, notes = j2s.build_stepdoc_from_journeys([("q.json", j)], "Demo")
+        self.assertNotIn("Quinn", json.dumps(doc) + notes)
+
+    def test_taint_mirrors_gate(self):
+        # NB2: 'true' (and other ignored words) or a stable attribute's literal is no taint
+        a = {"eventType": "Web Set Value", "tagName": "INPUT", "name": "q", "value": "abcd-1",
+             "cssSelector": "input[aria-required='true'][name='q']"}
+        doc, _ = j2s.build_stepdoc_from_journeys([("t.json", {"URL": "", "actions": [a]})], "Demo")
+        self.assertEqual([s["by"] for s in strategies(doc)], ["name", "css"])
+        self.assertNotIn("true", j2s.taint_values([{"actions": [a]}]))
+        # NB3: double-escaped link text still taints (the gate's visible_text unescapes until stable)
+        b = {"eventType": "Web Click", "tagName": "A", "id": "Logout", "absXPath": "html/body/a",
+             "linkText": "&amp;lt;b&amp;gt;Logout&amp;lt;/b&amp;gt;"}
+        doc, notes = j2s.build_stepdoc_from_journeys([("u.json", {"URL": "", "actions": [b]})], "Demo")
+        self.assertNotIn("Logout", json.dumps(doc) + notes)
 
     def test_password_type_marks_secret(self):
         acts = [{"eventType": "Web Set Value", "tagName": "INPUT", "id": "fldA", "value": "zz-1",

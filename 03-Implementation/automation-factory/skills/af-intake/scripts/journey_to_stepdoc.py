@@ -21,7 +21,7 @@ import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from locator_rules import (  # noqa: E402,F401  (re-exported: the brief's interface lives here)
-    CSS_ATTRS, Taint, _str, frame_chain, frames_of, parameterize_text, rank_strategies, sanitize_url, tag_of,
+    Taint, _str, frame_chain, frames_of, parameterize_text, rank_strategies, sanitize_url, tag_of,
     unique as _unique)
 import afcore  # noqa: E402  (on sys.path via locator_rules)
 import leak_check  # noqa: E402
@@ -33,6 +33,7 @@ OVERLAY_RE = re.compile(r"(?i)overlay|loading|spinner")
 SECRET_RE = re.compile(r"password|pass|pwd|otp|code|secret|token")
 PW_XPATH_RE = re.compile(r"(?i)@type\s*=\s*['\"]password['\"]")
 FOR_XPATH_RE = re.compile(r"@for\s*=\s*['\"]([^'\"]*)['\"]")
+TEXT_ATTRS = frozenset(("title", "aria-label", "alt", "placeholder"))
 EVENT_NAME_RE = re.compile(r"[A-Za-z][A-Za-z ]{0,40}")
 ROW_PARAM = {"type": "string", "required": False, "secret": False, "description": "row selector value"}
 MAX_STEPS = 99
@@ -83,7 +84,7 @@ def _url_values(url, out, depth=0):
 
 def taint_values(journeys):
     """Recorded strings of the run: values, link text, untrusted step names, replaced XPath literals, CSS literals
-    outside the CSS allowlist, URL query values."""
+    by the gate's rules (leak_check), URL query values. Ignored words (true/false/null/none) never taint."""
     out = set()
     for j in journeys:
         _url_values(j.get("URL"), out)
@@ -101,9 +102,15 @@ def taint_values(journeys):
                 for kind, ptag, lit in leak_check.xpath_literals(x, tag_of(a)):
                     if kind == "value" or (kind == "text" and afcore.classify_text(ptag, lit) == "replace"):
                         out.add(lit)
-            for attr, _, lit in _css_lits(a):
-                if lit and (attr not in CSS_ATTRS or afcore.is_dynamic_id(lit)):
+            for attr, ctag, lit in _css_lits(a):  # NB2: mirror the gate's CSS rules
+                if not lit:
+                    continue
+                if attr == "value" or not leak_check.css_attr_is_stable(attr) or afcore.is_dynamic_id(lit) or (
+                        attr in TEXT_ATTRS and afcore.classify_text(ctag, lit) == "replace"):
                     out.add(lit)
+            if isinstance(a.get("cssSelector"), str):
+                out.update(t for ctag, t in leak_check.css_text_args(a["cssSelector"], tag_of(a))
+                           if afcore.classify_text(ctag, t) == "replace")
     return {v for v in out if isinstance(v, str) and v.strip()}
 
 

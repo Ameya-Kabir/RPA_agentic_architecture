@@ -43,6 +43,21 @@ class LocatorRulesTests(unittest.TestCase):
         self.assertEqual(lr.frames_of({"iframeIndices": [0, 2]}), [{"by": "index", "value": 0},
                                                                     {"by": "index", "value": 2}])
 
+    def test_frame_xpath_allowlist(self):
+        # OOS2: frame levels pass the element XPath attribute allowlist
+        self.assertEqual(lr.frame_chain({"iframeXPath": "//iframe[@data-x='abc']", "iframeIndices": "1"}),
+                         ([{"by": "index", "value": 1}], None))
+        self.assertEqual(lr.frame_chain({"iframeXPath": "//iframe[@data-x='abc']"}), ([], 1))
+        self.assertEqual(lr.frames_of({"iframeXPath": "//iframe[@name='main'],//iframe"}),
+                         [{"by": "xpath", "value": "//iframe[@name='main']"}, {"by": "xpath", "value": "//iframe"}])
+
+    def test_css_role_for_allowed_text_pseudo_rejected(self):
+        self.assertTrue(lr.css_ok("div[role='button'] > label[for=chk]", "div"))
+        self.assertFalse(lr.css_ok("div[role='row_88213']", "div"))
+        self.assertFalse(lr.css_ok("td:has-text('Quinn Vale')", "td"))
+        self.assertFalse(lr.css_ok("td:-soup-contains(Quinn)", "td"))
+        self.assertTrue(lr.css_ok("tr:nth-child(2) > td:not(.x)", "td"))
+
     def test_sanitize_url(self):
         self.assertEqual(lr.sanitize_url("https://h.example.test/p/48213;s=1/v?q=1#f"),
                          "https://h.example.test/p/{id}/v")
