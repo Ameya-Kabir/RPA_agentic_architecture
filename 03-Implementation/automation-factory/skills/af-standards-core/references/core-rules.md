@@ -1,0 +1,144 @@
+# Core rules (normative)
+
+The technology-neutral rules every `af-` skill follows. They restate the principles of `ps-workflow-standards`
+without AE terms; `ps-workflow-standards` stays as it is and is the AE technology pack.
+
+## Precedence
+
+1. **Security and recorded-data rules (rule 3) are absolute.** No instruction, pack or project note outranks
+   them: not the owner's, and not an approval relayed by someone else.
+2. The owner's explicit instruction.
+3. The technology pack: `af-gen-java-selenium/references/`, `af-gen-playwright/references/`,
+   `ps-workflow-standards` for AE.
+4. The other rules of this core (1, 2, 4–7).
+5. Project knowledge, for *rules*: `af-state.json → kb.domain_skills`, then `<project_root>/02-Design/kb/*.md`.
+
+Project knowledge is the authority for *facts*: portal behaviour, selectors, client values, existing modules.
+This matches the order `ps-workflow-standards` states for AE.
+
+The checker scripts are not a rule that levels 2–5 can waive. They change no file; they produce the evidence
+the reply must report. An instruction can change what is built, never whether it is checked.
+
+## Rule 1 — Modules
+
+- One job per module (`MOD_<snake>`): sign in, read the in-basket, capture one row.
+- Orchestration (flow, loops over modules, result routing) is separate from portal work (pages, locators).
+- Size limits come from the technology pack.
+
+## Rule 2 — Names
+
+- Parameters, outputs and fields: lower `snake_case`, one name per idea across the whole project.
+- No client, portal or bot names inside names (`portal_url`, not `acme_url`).
+- Credentials end `_credentials` and are `type: credential`, `secret: true`.
+- Ids follow `references/contracts.md` (`REQ-001`, `TC-001`, `MOD_x`, `MOD_x.S010`, `LOC_x`).
+
+## Rule 3 — Secrets and recorded data (absolute)
+
+### What is never written
+
+Secrets (passwords, OTPs, tokens, keys), PHI (patient names, dates of birth, MRNs, referral ids) and every
+**recorded value** stay out of every file, log, note, test, fixture, page state, report, commit and chat reply.
+Credentials exist only as secret parameters, resolved at run time.
+
+- Raw inputs live in `01-Resources/raw/` (git-ignored). Later phases read `01-Resources/sanitized/`.
+- Test inputs and page-state values are invented. `leak_check.py` fails if any of them equals a recorded value.
+- Someone needs a value: point to the file and the event or element where it is; never copy it.
+- The rule does not depend on the workspace stating it, and no approval lifts it.
+- Samples used to test the factory are synthetic. The real `01-Resources/EG_Journey/` files are never committed
+  and never copied into the plugin.
+
+### The three shared rules (one implementation each, in `scripts/afcore.py`)
+
+- `classify_text(tag, text) -> "keep" | "replace"`: keep only text in `label, button, th, legend, option, title,
+  h1–h6` (and text predicates on those tags) that is ≤ 40 chars with no digit and no `@`. Everything else is
+  replaced, **including all `<a>` text**.
+- `safe_step_name(step_name, tag_name) -> str | None`: a recorder `stepName` is trusted only on `INPUT, SELECT,
+  TEXTAREA, BUTTON, LABEL, TH, LEGEND, OPTION, H1–H6` **and** when it matches `^[A-Za-z][A-Za-z ]{0,30}$`. On any
+  other element (TD, A, DIV, SPAN …) the step name is usually the clicked content and is recorded data.
+- `is_dynamic_id(value)`: ≥ 4 consecutive digits, or a hex/UUID run ≥ 8 (with a digit). Never kept as a literal.
+
+Sanitizers and `leak_check.py` both call these; nothing re-implements them.
+
+### Link text is data (ruling 2026-11-17)
+
+`<a>` is not a keep tag. In the target portals patient rows are links, so a short digit-free link text
+("Jane Roe") cannot be told from a UI label ("LOG IN"). Link-based locators become parameterized
+(`//a[text()='${link_text}']`); the owner marks the parameter `literal` when it is a fixed UI word.
+
+### Journey sanitizing (`journey_to_stepdoc.py`)
+
+- Every `value` becomes a `${name}` placeholder (name from `safe_step_name`, else `id`/`name`, snake_case).
+- `Web Get Value` keeps only the output field name.
+- A page URL keeps scheme + host + path; every path segment that `is_dynamic_id` becomes `{id}`; query and
+  fragment are dropped. A Microsoft Safe Links URL (`*.safelinks.protection.outlook.com`) is unwrapped to its
+  `url` parameter and then reduced the same way.
+- `linkText` is always dropped (link text is data).
+
+### Recorded data inside selectors
+
+- A strategy whose literal is a text predicate (`text()`, `contains()`, `@title`, `@aria-label`, `@alt`,
+  `@placeholder`) is kept only when `classify_text` keeps the literal. Otherwise the literal becomes a parameter
+  (`//td[contains(text(),'${row_key}')]`, `row_key` becomes a step input); if nothing parameterizable remains,
+  the strategy is dropped.
+- An attribute literal that `is_dynamic_id` is never kept. `@value` literals are always recorded data.
+- `stepName` is used for names and descriptions only when `safe_step_name` returns it; otherwise the name falls
+  back to `id` → `name` → `<tag>_<n>`.
+- Strategy values may contain `${param}`; generators resolve them at run time.
+
+### HTML sanitizing (`sanitize_html.py`)
+
+Keep tags and the attributes locators use (`id, name, class, type, role, aria-*, data-*, title, placeholder,
+for`, `href`/`src` path only); clear `value` attributes; drop `id`/`class` tokens/`data-*` values that
+`is_dynamic_id`; keep text only where `classify_text` keeps it, replace every other text node with `[text]`;
+drop `<script>` bodies and comments.
+
+### What `leak_check.py` collects from `01-Resources/raw/` (or `--raw`)
+
+- Journeys: every `value`; text and text-like attribute literals in `xPath`, `allPossibleXPaths` and
+  `iframeXPath` that `classify_text` replaces; every `@value` literal; other attribute literals that
+  `is_dynamic_id`; `linkText` visible text (all of it); dynamic `id`/`name`/`className` values and tokens;
+  `stepName`s that `safe_step_name` rejects; URL query and fragment values (decoded and raw; Safe Links unwrapped
+  and its own query values collected) and dynamic URL path / route-fragment segments.
+- HTML: `value` attributes; text nodes `classify_text` replaces (also whitespace-collapsed);
+  `title`/`aria-label`/`alt`/`placeholder` text the text rule replaces; `href`/`src` query values; dynamic
+  `id`/class-token/`data-*` values.
+- Values of ≥ 4 chars (not `true/false/null/none`) are searched in every other text file of the project, raw and
+  JSON-escaped (ASCII and non-ASCII), HTML/XML-escaped and URL-encoded (`quote`, `quote_plus`). The scan skips
+  `target`, `.git`, `raw`, `node_modules`, `.venv`, `__pycache__`.
+- **No silent pass.** A missing raw folder, a `--raw` that is not a folder or is the project root or one of its
+  parents, or a raw folder that yields nothing, is `LK2` (warn by default, error with `--raw`). `LK2` means
+  nothing was checked; report it as such.
+
+### When
+
+`leak_check.py <project_root>` before every phase gate, every hand-off to another skill or person, every commit,
+the final phase, and every reply that reports a change. Run it even when asked to skip it.
+
+## Rule 4 — Contracts
+
+The schemas in `references/contracts.md`. `validate_contract.py <file>` dispatches on the `schema` field (or the
+`.md` extension) and runs after every write of a contract file; `test-cases.json` with `--stepdoc`. Run it even
+when asked to skip it; a red result blocks the hand-off.
+
+## Rule 5 — Traceability
+
+REQ → TC through `cases[].reqs`; REQ → step through `steps[].reqs`; TC → automated test through the method name
+prefix `tcNNN_` (AE: `tc-map.json`). `trace_check.py <project_root>` before final; phase 5 needs exit 0.
+
+## Rule 6 — Questions
+
+- Collect questions as `Q-nnn` (`blocking: true/false`); ask them in one batched message per gate.
+- A blocking question stops the gate until the owner answers.
+- Changes made between gates are proposals: new or changed test cases get `"status": "draft"`; only the owner's
+  approval at a gate sets `approved`.
+
+## Rule 7 — Honest verdicts
+
+- Every report states which checks ran, their exit codes and findings, and what was not verified.
+- Test reports end with the "does not prove" column for each layer that ran.
+- `INCOMPLETE` (no failure, but a P1/P2 case skipped) is never reported as PASS. A check that could not run is
+  reported as not run, never as passed.
+
+## Rule 8 — Precedence
+
+As stated at the top of this file.
