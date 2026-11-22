@@ -85,7 +85,7 @@ python -I -B "<skill-base>/scripts/validate_contract.py" <file> [--stepdoc <step
 |---|---|---|
 | `scripts/validate_contract.py <file>` | After every write of `af-state.json`, `step-document.json`, `test-cases.json`, `requirements.md`, `results.json`. For `test-cases.json` add `--stepdoc 02-Design/step-document.json` when it exists, so undefined locators are caught. | 0 clean, 1 error, 2 warnings |
 | `scripts/leak_check.py <project_root> [--raw <dir>]` | Before any gate, hand-off, final, commit, and any reply that reports a change. | 0 clean; 1 any error (`LK0`/`LK1`, or `LK2` with `--raw`); 2 warnings only (`LK2` by default) |
-| `scripts/trace_check.py <project_root>` | Before the final phase (needs exit 0), and when asked for coverage. | 0 clean; 1 gaps (`TR0`–`TR5`); 2 warnings only (`TR6`: draft cases) |
+| `scripts/trace_check.py <project_root>` | Before the final phase (needs exit 0), and when asked for coverage. Reads `02-Design/requirements.md`, `02-Design/test-cases.json`, `02-Design/step-document.json`, test sources and `04-Testing/iteration-N/`. | 0 clean; 1 gaps (`TR0`–`TR5`); 2 warnings only (`TR6`: draft cases) |
 | `scripts/afcore.py`, `scripts/locmatch.py` | Libraries, not commands: `classify_text`, `safe_step_name`, `is_dynamic_id`, `load_json`/`dump_json`, `report`; locator parsing. Never re-implement them. | — |
 
 Findings print as `<CODE> <severity> <path>: <message>`. `leak_check.py` never prints the value, only

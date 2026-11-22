@@ -10,6 +10,10 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 import trace_check  # noqa: E402
 
 FIX = os.path.join(HERE, "fixtures", "trace_project")
+# the committed scenario workspace: <repo>/04-Testing/scenarios/af-standards-core/workspace
+SCENARIO_WS = os.path.normpath(os.path.join(HERE, "..", "..", "..", "..", "..", "..", "04-Testing", "scenarios",
+                                            "af-standards-core", "workspace"))
+DESIGN = ("requirements.md", "test-cases.json", "step-document.json")
 JAVA = os.path.join("03-Implementation", "sample", "src", "test", "java", "demo", "SampleTest.java")
 
 
@@ -51,9 +55,9 @@ class TraceTests(unittest.TestCase):
         self.assertEqual(trace_check.trace(self.root), [])
 
     def test_req_without_tc(self):
-        tc = json.loads(self.read("test-cases.json"))
+        tc = json.loads(self.read("02-Design/test-cases.json"))
         tc["cases"] = [c for c in tc["cases"] if c["id"] != "TC-002"]
-        self.write("test-cases.json", json.dumps(tc))
+        self.write("02-Design/test-cases.json", json.dumps(tc))
         self.write(JAVA, self.read(JAVA).replace("tc002_readRows", "other"))
         fs = [f for f in trace_check.trace(self.root) if f.code == "TR1"]
         self.assertEqual(len(fs), 1)
@@ -61,9 +65,9 @@ class TraceTests(unittest.TestCase):
         self.assertEqual(fs[0].severity, "error")
 
     def test_req_without_step(self):
-        sd = json.loads(self.read("step-document.json"))
+        sd = json.loads(self.read("02-Design/step-document.json"))
         sd["modules"][1]["steps"][0]["reqs"] = []
-        self.write("step-document.json", json.dumps(sd))
+        self.write("02-Design/step-document.json", json.dumps(sd))
         fs = [f for f in trace_check.trace(self.root) if f.code == "TR2"]
         self.assertEqual(len(fs), 1)
         self.assertIn("REQ-002", fs[0].message)
@@ -75,18 +79,18 @@ class TraceTests(unittest.TestCase):
         self.assertIn("TC-002", fs[0].message)
 
     def test_unapproved_tc_needs_no_test(self):
-        tc = json.loads(self.read("test-cases.json"))
+        tc = json.loads(self.read("02-Design/test-cases.json"))
         tc["cases"][1]["status"] = "draft"
-        self.write("test-cases.json", json.dumps(tc))
+        self.write("02-Design/test-cases.json", json.dumps(tc))
         self.write(JAVA, self.read(JAVA).replace("tc002_readRows", "other"))
         # no TR3 for a draft; the draft itself is reported as TR6
         self.assertEqual(self.codes(), ["TR6"])
 
     def test_tr6_draft_case_warns(self):
-        tc = json.loads(self.read("test-cases.json"))
+        tc = json.loads(self.read("02-Design/test-cases.json"))
         tc["cases"][0]["status"] = "draft"
         del tc["cases"][1]["status"]  # no status at all counts as draft
-        self.write("test-cases.json", json.dumps(tc))
+        self.write("02-Design/test-cases.json", json.dumps(tc))
         fs = [f for f in trace_check.trace(self.root) if f.code == "TR6"]
         self.assertEqual(len(fs), 2)
         self.assertEqual({f.severity for f in fs}, {"warn"})
@@ -128,33 +132,67 @@ class TraceTests(unittest.TestCase):
         self.assertEqual(self.codes(), [])
 
     def test_missing_inputs_give_tr0(self):
-        os.remove(self.p("test-cases.json"))
+        os.remove(self.p("02-Design", "test-cases.json"))
         fs = trace_check.trace(self.root)
         self.assertEqual([f.code for f in fs], ["TR0"])
         self.assertIn("test-cases.json", fs[0].message)
+
+    def test_reads_from_02_design(self):
+        # contracts only at the project root (the old layout) are not found: spec 7.1 puts them in 02-Design/
+        for n in DESIGN:
+            shutil.move(self.p("02-Design", n), self.p(n))
+        fs = trace_check.trace(self.root)
+        self.assertEqual([f.code for f in fs], ["TR0"] * 3)
+        self.assertEqual(sorted(f.path for f in fs), sorted("02-Design/" + n for n in DESIGN))
+        self.assertEqual(sorted(f.message for f in fs), sorted("missing required file 02-Design/" + n for n in DESIGN))
+
+    def test_finding_paths_are_relative(self):
+        self.write(JAVA, self.read(JAVA).rstrip().rstrip("}") + "    void tc009_ghost() {}\n}\n")
+        self.results(1, {"TC-001": "fail", "TC-002": "pass"})
+        tc = json.loads(self.read("02-Design/test-cases.json"))
+        tc["cases"][0]["status"] = "draft"
+        self.write("02-Design/test-cases.json", json.dumps(tc))
+        got = {f.code: f.path for f in trace_check.trace(self.root)}
+        self.assertEqual(got, {"TR4": JAVA.replace(os.sep, "/"),
+                               "TR5": "04-Testing/iteration-1/results.json",
+                               "TR6": "02-Design/test-cases.json"})
+
+    def test_scenario_workspace_traces_clean(self):
+        self.assertTrue(os.path.isdir(SCENARIO_WS), SCENARIO_WS)
+        fs = trace_check.trace(SCENARIO_WS)
+        # Exactly what that workspace should yield. It is in phase `requirements`:
+        # - REQ-003 (empty in-basket) deliberately has no test case yet; adding one is the scenario's task -> TR1.
+        # - TC-001 and TC-002 are approved but no tests are generated before phase 3 -> TR3 each.
+        # Every REQ has a step, and no case is draft, so there is no TR2 and no TR6. No TR0: the contracts are
+        # found in 02-Design/ and are valid.
+        self.assertEqual(sorted((f.code, f.severity, f.path, f.message) for f in fs), [
+            ("TR1", "error", "02-Design/requirements.md", "REQ-003 has no test case"),
+            ("TR3", "error", "02-Design/test-cases.json", "TC-001 is approved but has no automated test"),
+            ("TR3", "error", "02-Design/test-cases.json", "TC-002 is approved but has no automated test"),
+        ])
 
     def tr0(self):
         return [f for f in trace_check.trace(self.root) if f.code == "TR0"]
 
     def test_list_top_level_is_tr0(self):
-        self.write("test-cases.json", "[]")
-        self.write("step-document.json", "[]")
+        self.write("02-Design/test-cases.json", "[]")
+        self.write("02-Design/step-document.json", "[]")
         fs = self.tr0()
         self.assertEqual(len(fs), 2)
         self.assertEqual(set(f.code for f in trace_check.trace(self.root)), {"TR0"})
 
     def test_non_dict_step_is_tr0(self):
-        sd = json.loads(self.read("step-document.json"))
+        sd = json.loads(self.read("02-Design/step-document.json"))
         sd["modules"][0]["steps"] = ["oops"]
-        self.write("step-document.json", json.dumps(sd))
+        self.write("02-Design/step-document.json", json.dumps(sd))
         fs = self.tr0()
         self.assertEqual(len(fs), 1)
         self.assertIn("step-document.json", fs[0].message)
 
     def test_string_reqs_is_tr0(self):
-        sd = json.loads(self.read("step-document.json"))
+        sd = json.loads(self.read("02-Design/step-document.json"))
         sd["modules"][0]["steps"][0]["reqs"] = "REQ-001"
-        self.write("step-document.json", json.dumps(sd))
+        self.write("02-Design/step-document.json", json.dumps(sd))
         self.assertEqual(len(self.tr0()), 1)
 
     def test_non_dict_results_cases_is_tr0(self):

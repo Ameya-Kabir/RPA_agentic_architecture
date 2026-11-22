@@ -193,6 +193,11 @@ only (`LK2` by default).
 
 ### `trace_check.py <project_root>`
 
+Reads `<project_root>/02-Design/requirements.md`, `02-Design/test-cases.json` and `02-Design/step-document.json`
+(spec 7.1; files at the project root are not read), test methods under `03-Implementation/*/src/test/java/`,
+and `04-Testing/iteration-N/` (`results.json` of the latest iteration, `tc-map.json` of any). Each finding's
+path is relative to `<project_root>` (`TR1 error 02-Design/requirements.md: REQ-003 has no test case`).
+
 `TR0` missing or invalid input, `TR1` REQ without TC, `TR2` REQ without step, `TR3` approved TC without test,
 `TR4` test method for an unknown TC, `TR5` TC failing in the latest iteration (all errors); `TR6` (warn, one
 per case) TC still `draft`, not approved by the owner (a missing `status` counts as draft). Exit 0 clean, 1 any

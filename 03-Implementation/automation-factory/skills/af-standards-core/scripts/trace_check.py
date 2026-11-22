@@ -1,6 +1,8 @@
 """Traceability checker (stdlib only).
 
 Usage: python -I -B trace_check.py <project_root>
+Reads <project_root>/02-Design/{requirements.md,test-cases.json,step-document.json} (spec 7.1), the test sources
+under 03-Implementation/*/src/test/java and 04-Testing/iteration-N/. Finding paths are relative to <project_root>.
 Codes (all errors): TR0 missing input, TR1 REQ without TC, TR2 REQ without step,
 TR3 approved TC without test, TR4 test method for an unknown TC, TR5 TC failing in the latest iteration.
 TR6 (warn) TC still draft: not approved by the owner (a missing status counts as draft).
@@ -75,12 +77,31 @@ def _java_methods(root):
     return found
 
 
+DESIGN_DIR = "02-Design"
+
+
+def _relative(path, root):
+    """`path` relative to `root` with forward slashes; unchanged when it is not under `root`."""
+    try:
+        rel = os.path.relpath(path, root)
+    except ValueError:  # other drive on Windows
+        return path
+    if rel == os.pardir or rel.startswith(os.pardir + os.sep):
+        return path
+    return rel.replace(os.sep, "/")
+
+
 def trace(project_root):
-    root = project_root
-    paths = {n: os.path.join(root, n) for n in ("requirements.md", "test-cases.json", "step-document.json")}
+    """All findings for `project_root`, each path relative to it."""
+    root = os.path.abspath(project_root)
+    return [f._replace(path=_relative(f.path, root)) for f in _trace(root)]
+
+
+def _trace(root):
+    paths = {n: os.path.join(root, DESIGN_DIR, n) for n in ("requirements.md", "test-cases.json", "step-document.json")}
     missing = [n for n, p in paths.items() if not os.path.isfile(p)]
     if missing:
-        return [_err("TR0", paths[n], "missing required file %s" % n) for n in missing]
+        return [_err("TR0", paths[n], "missing required file %s/%s" % (DESIGN_DIR, n)) for n in missing]
 
     findings = []
     with open(paths["requirements.md"], "r", encoding="utf-8-sig") as f:
