@@ -579,8 +579,13 @@ against the real system (owner's action, UAT first).
     kept.
   - `stepName` is used for names and descriptions only when `safe_step_name` returns it; otherwise the name falls
     back to `id` → `name` → `<tag>_<n>`.
-  - Text-like attribute predicates (`@title, @aria-label, @alt, @placeholder`) follow the text rule; `@value`
-    literals are always recorded data (like HTML `value` attributes).
+  - Text-like attribute predicates (`@title, @alt, @placeholder, @aria-label, @aria-valuetext, @aria-description,
+    @aria-placeholder, @aria-roledescription`) follow the text rule; `@value` literals are always recorded data
+    (like HTML `value` attributes).
+  - `@role` literals are kept only when they are a WAI-ARIA role token (a fixed list in `afcore.ARIA_ROLES`);
+    any other role value is recorded data. `@for` literals are kept only when they look like an element id (no
+    whitespace, not dynamic); otherwise they are recorded data. These rules hold in XPath and CSS, in the converter
+    and in `leak_check.py` alike (one shared predicate, ruling 2026-11-22).
 - Strategy values may contain `${param}`. Generators resolve them at run time (`Locators.find(d, id, Map params)`).
 - **One classifier for both directions.** `afcore.classify_text(tag, text) -> "keep" | "replace"` is the single
   rule used by `sanitize_html.py` (what to keep), by journey sanitizing (which text literals to keep), and by
