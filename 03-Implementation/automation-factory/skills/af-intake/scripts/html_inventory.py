@@ -26,7 +26,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from locator_rules import DATA_CHARS_RE, MAX_STRATEGIES, STABLE_ATTRS, css_ok  # noqa: E402
-from sanitize_html import TEXT_MARK, parity_hit, parity_taint, sanitize_html  # noqa: E402,F401
+from sanitize_html import TEXT_MARK, SanitizeError, parity_hit, parity_taint, sanitize_html  # noqa: E402,F401
 import afcore  # noqa: E402  (on sys.path via locator_rules)
 import leak_check  # noqa: E402
 import locmatch  # noqa: E402
@@ -284,9 +284,13 @@ def main(argv):
         except (OSError, ValueError):
             print("step document could not be read: %s" % os.path.basename(args.stepdoc))
             return 1
-    findings = check_locators(doc, page, args.module) if doc is not None else []
-    if raw:
+    try:
+        findings = check_locators(doc, page, args.module) if doc is not None else []
         inv = inventory(page)
+    except SanitizeError as e:
+        print("refused: %s: sanitized page failed self-check (%d values); nothing printed" % (name, e.count))
+        return 1
+    if raw:
         tags = collections.Counter(e["tag"] for e in inv)
         print("elements=%d %s" % (len(inv), " ".join("%s=%d" % kv for kv in sorted(tags.items()))))
         if doc is not None:
@@ -295,7 +299,7 @@ def main(argv):
         return _exit_code(findings)
     if doc is not None:
         return afcore.report(findings)
-    print(json.dumps(inventory(page), indent=2, ensure_ascii=True))
+    print(json.dumps(inv, indent=2, ensure_ascii=True))
     return 0
 
 

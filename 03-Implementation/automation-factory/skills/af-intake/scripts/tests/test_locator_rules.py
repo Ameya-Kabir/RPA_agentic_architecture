@@ -16,6 +16,17 @@ class LocatorRulesTests(unittest.TestCase):
         self.assertTrue(t.hit("Logout_flow", exact=True))
         self.assertFalse(t.hit("xabcx"))
 
+    def test_taint_is_canon_aware(self):
+        # fix round 3: canon(v) in canon(s), folded and exact
+        t = lr.Taint({"Kim Lee", "Tom &amp; Co", "%41%42"})
+        for s in ("id_Kim%252BLee", "Kim+Lee", "Kim\n  Lee", "Kim&amp;nbsp;Lee", "x Tom & Co y", "Tom &amp;amp; Co"):
+            self.assertTrue(t.hit(s, exact=True), s)
+            self.assertTrue(t.hit(s), s)
+        self.assertTrue(t.hit("KIM%20lee"))
+        self.assertFalse(t.hit("KIM%20lee", exact=True))
+        self.assertFalse(t.hit("Kimberly"))
+        self.assertFalse(t.hit("AB"))  # canon of a value shorter than MIN_LEN never taints
+
     def test_parameterize_text(self):
         used = set()
         s, n = lr.parameterize_text({"by": "xpath", "value": "//td[text()='Ann Bell']"}, "td", used, {}, "cell_text")

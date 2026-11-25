@@ -318,6 +318,11 @@ class CollectHtmlTests(unittest.TestCase):
         p.feed("<div><span>x")
         self.assertEqual(p.current_tag(), "span")
 
+    def test_sanitizer_text_marker_is_not_data(self):
+        # fix round 3: the sanitizer's own marker [text] is an ignored word (like true/false/null/none)
+        self.assertEqual(leak_check.collect_from_html("<td>[text]</td><td> [TEXT] </td>"), set())
+        self.assertIn("[text]", leak_check.IGNORED)
+
     def test_entities_unescaped(self):
         got = leak_check.collect_from_html("<div>Jane &amp; Roe</div>")
         self.assertEqual(got, {"Jane & Roe"})
@@ -477,6 +482,31 @@ class ProjectTests(unittest.TestCase):
         got = sorted((f.path, f.message) for f in fs)
         self.assertEqual(sorted(p for p, _ in got), ["a.txt", "b.html", "c.md", "d.txt", "e.txt"])
         self.assertEqual(len(set(got)), len(got))
+
+    def test_owner_literal_exempts_canonical_variants(self):
+        # fix round 3 (probe6): a collected sibling differing only by whitespace or '+' is exempt too
+        raw = "<td>Patient\n    Name</td><td>Referral+Status</td>"
+        vals = leak_check.collect_from_html(raw)
+        self.assertIn("Patient\n    Name", vals)
+        self.assertIn("Referral+Status", vals)
+        self.write("stepdoc.json", '{"owner_literals": ["Patient Name", "Referral Status"],'
+                                   ' "x": "Patient Name / Referral Status"}')
+        self.assertEqual(leak_check.scan(self.root, vals, owner_literals={"Patient Name", "Referral Status"}), [])
+        # without the literals both are found; a literal that only shares a prefix exempts nothing
+        self.assertEqual(len(leak_check.scan(self.root, vals)), 3)
+        self.assertEqual(len(leak_check.scan(self.root, vals, owner_literals={"Patient"})), 3)
+
+    def test_value_matcher_is_the_scan_matching(self):
+        m = leak_check.ValueMatcher({"Kim Lee", "Rowan Pike", "Patient Name"}, owner_literals={"Patient Name"})
+        self.assertEqual(m.values, ["Kim Lee", "Rowan Pike"])
+        self.assertEqual(m.hits("id=Kim%252BLee"), [0])
+        self.assertEqual(m.hits("Rowan+Pike and Kim &amp; x"), [1])
+        self.assertEqual(m.hits("Patient Name"), [])
+        # the indexed path (many values) gives the same answers as the plain one
+        many = {"typed-%05d" % i for i in range(3000)} | {"Kim Lee"}
+        big = leak_check.ValueMatcher(many)
+        text = "x typed-00042 y Kim%20Lee z typed%2D00007"
+        self.assertEqual(sorted(big.values[k] for k in big.hits(text)), ["Kim Lee", "typed-00007", "typed-00042"])
 
     def test_canonical_value_shorter_than_min_len_ignored(self):
         # a value whose canonical form is too short must not match everything

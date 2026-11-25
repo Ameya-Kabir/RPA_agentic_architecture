@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIX = os.path.join(HERE, "fixtures")
@@ -712,6 +713,34 @@ class LeakTests(unittest.TestCase):
             for v in values:
                 for form in leak_check.search_forms(v):
                     self.assertNotIn(form, text, "%s: a collected value (length %d) leaked" % (name, len(v)))
+
+    def test_self_check_forces_j4(self):
+        # fix round 3: the output is searched with the gate's matching; a hit raises J4, names no value,
+        # and nothing is written
+        planted = {"af-stepdoc/1", "draft from recorded journeys"}
+        with mock.patch.object(j2s.leak_check, "collect_from_journey", return_value=planted):
+            with self.assertRaises(j2s.JourneyError) as cm:
+                build("journey_login.json")
+        self.assertEqual(cm.exception.code, "J4")
+        self.assertEqual(cm.exception.reason, "output failed self-check: 2 values")
+        tmp = tempfile.mkdtemp(prefix="j2s[j4] ")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        out, notes = os.path.join(tmp, "sd.json"), os.path.join(tmp, "notes.md")
+        buf = io.StringIO()
+        with mock.patch.object(j2s.leak_check, "collect_from_journey", return_value=planted), \
+                contextlib.redirect_stdout(buf):
+            code = j2s.main([fx("journey_login.json"), "--project", "Demo", "--out", out, "--notes", notes])
+        self.assertEqual(code, 1)
+        self.assertIn("J4 error", buf.getvalue())
+        self.assertNotIn("af-stepdoc", buf.getvalue())
+        self.assertFalse(os.path.exists(out) or os.path.exists(notes))
+
+    def test_self_check_uses_canonical_forms(self):
+        # a value that only appears in a composed encoding is still caught by the self-check
+        with mock.patch.object(j2s.leak_check, "collect_from_journey", return_value={"recorded+journeys"}):
+            with self.assertRaises(j2s.JourneyError) as cm:
+                build("journey_login.json")
+        self.assertEqual(cm.exception.code, "J4")
 
     def test_no_collected_value_in_combined_output(self):
         values = set()

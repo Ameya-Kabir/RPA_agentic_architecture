@@ -18,8 +18,13 @@ Rules (one predicate each, shared with leak_check.py so the gate and the sanitiz
       leak_check.search_forms(v) (raw, JSON-, HTML/XML- and URL-escaped), or
   (b) afcore.canon(v) is a substring of afcore.canon(s) or of afcore.canon(written form of s) (html.escape with
       quote=True for attributes, quote=False for text).
-  leak_check.scan searches exactly (a)'s forms and (b)'s canonical form, so the sanitized copy always passes the
-  gate run on the raw page.
+  A class value is checked token by token and as the whole written value; kept text is checked as the joined run
+  up to the next written tag (a dropped comment, script, style or PI does not end the run).
+- Final self-check (defence in depth): the output is searched for every collected value with the gate's own
+  matching (leak_check.ValueMatcher: search forms, and canon(value) in canon(output)). On a hit the page is
+  sanitized again strictly (every text node [text], only id/name/type/role kept; fallback_strict=1); if that
+  still hits, SanitizeError is raised and nothing is written. Only so does the sanitized copy always pass the gate
+  run on the raw page.
 Output is counts only; nothing from the page is printed. Exit 0 written, 1 refused or failed.
 """
 import argparse
@@ -47,12 +52,15 @@ _MAX_UNESCAPE = 3
 ParityTaint = collections.namedtuple("ParityTaint", "forms canon")
 
 
+def _parity_taint_of(vals):
+    return ParityTaint(Taint({f for v in vals for f in leak_check.search_forms(v)}),
+                       Taint({afcore.canon(v) for v in vals}))
+
+
 def parity_taint(raw_html):
     """ParityTaint(forms, canon) of the values the gate collects from the page: a Taint over every search form
     (leak_check.search_forms) and a Taint over every canonical form (afcore.canon)."""
-    vals = leak_check.collect_from_html(raw_html or "")
-    return ParityTaint(Taint({f for v in vals for f in leak_check.search_forms(v)}),
-                       Taint({afcore.canon(v) for v in vals}))
+    return _parity_taint_of(leak_check.collect_from_html(raw_html or ""))
 
 
 def decoded_forms(s):
@@ -97,12 +105,28 @@ def keep_attribute(tag, name, value):
     return v
 
 
-class _Sanitizer(leak_check.PageParser):
-    """leak_check's parser (same open-element stack) writing a sanitized copy as it goes."""
+STRICT_ATTRS = frozenset(("id", "name", "type", "role"))  # the only attributes the strict fallback keeps
 
-    def __init__(self, taint):
+
+class SanitizeError(ValueError):
+    """Even the strict fallback failed the self-check. Carries a count only, never a value."""
+
+    def __init__(self, n):
+        super().__init__("sanitized output failed self-check: %d values" % n)
+        self.count = n
+
+
+class _Sanitizer(leak_check.PageParser):
+    """leak_check's parser (same open-element stack) writing a sanitized copy as it goes.
+
+    Kept text is buffered as a run until the next tag that is written (a dropped comment, script, style, PI or
+    unwritable tag does not end it), and the joined run passes the parity net as a whole. `strict`: every text
+    node is [text] and only id/name/type/role are kept (the fallback after a failed self-check).
+    """
+
+    def __init__(self, taint, strict=False):
         super().__init__()
-        self.taint, self.out, self.skip = taint, [], 0
+        self.taint, self.strict, self.out, self.skip, self.run = taint, strict, [], 0, []
         self.counts = {"text_replaced": 0, "values_cleared": 0, "scripts_dropped": 0, "parity_dropped": 0}
 
     def _tainted(self, s, quote=True):
@@ -117,8 +141,24 @@ class _Sanitizer(leak_check.PageParser):
             return kept
         if name == "class":
             toks = [t for t in kept.split() if not self._tainted(t)]
-            return " ".join(toks) if toks else None
+            joined = " ".join(toks)
+            return joined if toks and not self._tainted(joined) else None  # tokens and the whole written value
         return None if self._tainted(kept) else kept
+
+    def _emit(self, markup):
+        self.flush_text()
+        self.out.append(markup)
+
+    def flush_text(self):
+        """Write the buffered run of kept text: escaped, or [text] when the joined run hits the parity net."""
+        if not self.run:
+            return
+        joined, self.run = "".join(self.run), []
+        if joined.strip() and self._tainted(joined, quote=False):
+            self.counts["text_replaced"] += 1
+            self.out.append(TEXT_MARK)
+        else:
+            self.out.append(htmlmod.escape(joined, quote=False))
 
     def _tag(self, tag, attrs, close=""):
         if not _NAME_RE.fullmatch(tag):
@@ -128,13 +168,15 @@ class _Sanitizer(leak_check.PageParser):
             if k in seen or not _NAME_RE.fullmatch(k or ""):
                 continue
             seen.add(k)  # the first occurrence decides, whether it is kept or dropped
+            if self.strict and k not in STRICT_ATTRS:
+                continue
             kept = self._parity(k, keep_attribute(tag, k, v))
             if kept is None:
                 continue
             if k == "value" and v:
                 self.counts["values_cleared"] += 1
             parts.append('%s="%s"' % (k, htmlmod.escape(kept, quote=True)))
-        self.out.append("<%s%s>" % (" ".join(parts), close))
+        self._emit("<%s%s>" % (" ".join(parts), close))
 
     def handle_starttag(self, tag, attrs):
         super().handle_starttag(tag, attrs)
@@ -156,25 +198,27 @@ class _Sanitizer(leak_check.PageParser):
         if tag in DROP_ELEMENTS:
             self.skip = max(0, self.skip - 1)
         elif not self.skip and _NAME_RE.fullmatch(tag):
-            self.out.append("</%s>" % tag)
+            self._emit("</%s>" % tag)
 
     def handle_data(self, data):
         tag = self.current_tag()
         if self.skip or tag in DROP_ELEMENTS:
             return
         if not data.strip():
-            self.out.append(data)
-        elif afcore.classify_text(tag, data.strip()) == "keep" and not self._tainted(data, quote=False):
-            self.out.append(htmlmod.escape(data, quote=False))
+            self.run.append(data)
+        elif (not self.strict and afcore.classify_text(tag, data.strip()) == "keep"
+              and not self._tainted(data, quote=False)):
+            self.run.append(data)
         else:
+            self.flush_text()
             self.counts["text_replaced"] += 1
             self.out.append(TEXT_MARK)
 
     def handle_decl(self, decl):
         if decl.lower().startswith("doctype") and not self.skip:
-            self.out.append("<!DOCTYPE html>")
+            self._emit("<!DOCTYPE html>")
 
-    # comments, processing instructions and CDATA / unknown declarations are dropped
+    # comments, processing instructions and CDATA / unknown declarations are dropped (and do not end a text run)
     def handle_comment(self, data):
         pass
 
@@ -185,14 +229,34 @@ class _Sanitizer(leak_check.PageParser):
         pass
 
 
-def sanitize_html(html):
-    """(sanitized html, counts {"text_replaced", "values_cleared", "scripts_dropped", "parity_dropped"})."""
-    html = (html or "").lstrip("\ufeff")
-    taint = parity_taint(html)
-    p = _Sanitizer(taint)
+def _sanitize(html, taint, strict):
+    p = _Sanitizer(taint, strict)
     p.feed(html)
     p.close()
+    p.flush_text()
     return "".join(p.out), p.counts
+
+
+def sanitize_html(html):
+    """(sanitized html, counts {"text_replaced", "values_cleared", "scripts_dropped", "parity_dropped",
+    "fallback_strict"}).
+
+    Final self-check: the output is searched for every value the gate collects from the page, with the gate's own
+    matching (leak_check.ValueMatcher). On a hit the page is sanitized again in strict mode (fallback_strict=1);
+    if that still hits, SanitizeError is raised and nothing is returned.
+    """
+    html = (html or "").lstrip("\ufeff")
+    values = leak_check.collect_from_html(html)
+    taint, matcher = _parity_taint_of(values), leak_check.ValueMatcher(values)
+    out, counts = _sanitize(html, taint, False)
+    counts["fallback_strict"] = 0
+    if matcher.hits(out):
+        out, counts = _sanitize(html, taint, True)
+        counts["fallback_strict"] = 1
+        n = len(matcher.hits(out))
+        if n:
+            raise SanitizeError(n)
+    return out, counts
 
 
 def _same_file(a, b):
@@ -217,7 +281,11 @@ def main(argv):
     except OSError:
         print("input could not be read: %s" % name)
         return 1
-    out, counts = sanitize_html(page)
+    try:
+        out, counts = sanitize_html(page)
+    except SanitizeError as e:
+        print("refused: %s: sanitized output failed self-check (%d values); nothing written" % (name, e.count))
+        return 1
     try:
         d = os.path.dirname(os.path.abspath(args.output))
         os.makedirs(d, exist_ok=True)

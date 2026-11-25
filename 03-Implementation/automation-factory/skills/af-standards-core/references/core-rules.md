@@ -52,7 +52,9 @@ Credentials exist only as secret parameters, resolved at run time.
   section 12). That is classifying UI chrome, not lifting rule 3; it never applies to user ids, one-time codes,
   e-mail addresses, patient data or dynamic ids.
 - Owner literals (`owner_literals` in the step document, `V15`) are the only way a link word passes the leak
-  check: an exact, case-sensitive match of a collected value is not flagged; a near match still is. Only the
+  check: a collected value equal to one, exactly (case-sensitive) or in canonical form
+  (`afcore.canon(value) == afcore.canon(literal)`, e.g. `Patient\n    Name` or `Patient+Name` for
+  `Patient Name`), is not flagged; a near match still is. Only the
   owner adds them, at a gate. If the step document is invalid the literals are ignored (`LK3`, warn).
 - Samples used to test the factory are synthetic. The real `01-Resources/EG_Journey/` files are never committed
   and never copied into the plugin.
@@ -131,9 +133,16 @@ test-hook names are locator attributes on the journey side (XPath/CSS allowlist,
   or class token is replaced or dropped (counted as `parity_dropped`) when it, or its URL-decoded or HTML-unescaped
   form, contains any form the scan searches for (`leak_check.search_forms`) of a value collected from the same raw
   page, or when `afcore.canon` of a collected value is a substring of `canon` of the kept string or of its written
-  (HTML-escaped) form. The scan searches exactly those forms, so a sanitized page always passes the gate run on its
-  raw page. `html_inventory.py` applies the same check to every strategy it proposes.
-- Values of ≥ 4 chars (not `true/false/null/none`) are searched in every other text file of the project, raw and
+  (HTML-escaped) form. A class value is checked token by token and as the whole written value; kept text is
+  checked as the joined run up to the next written tag (a dropped comment, script, style or PI does not end it).
+  A final self-check searches the output with the gate's own matching (`leak_check.ValueMatcher`); on a hit the
+  page is sanitized strictly (every text `[text]`, only `id/name/type/role` kept, `fallback_strict=1`), and if
+  that still hits nothing is written (`SanitizeError`). So a sanitized page always passes the gate run on its raw
+  page. `html_inventory.py` applies the same parity check to every strategy it proposes.
+- `journey_to_stepdoc.py` uses a canon-aware taint (`locator_rules.Taint`) and, before writing, searches the step
+  document and the notes for every value the gate collects from the journeys with `leak_check.ValueMatcher`; any
+  hit is `J4` ("output failed self-check: N values", no value named) and nothing is written.
+- Values of ≥ 4 chars (not `true/false/null/none`, nor the sanitizer's marker `[text]`) are searched in every other text file of the project, raw and
   JSON-escaped (ASCII and non-ASCII), HTML/XML-escaped and URL-encoded (`quote`, `quote_plus`), and in canonical
   form: `afcore.canon(value)` (`unquote_plus` and `html.unescape` alternated until stable, at most 6 passes,
   whitespace collapsed) is searched in `canon(file text)`, computed once per file; each (file, value) pair is

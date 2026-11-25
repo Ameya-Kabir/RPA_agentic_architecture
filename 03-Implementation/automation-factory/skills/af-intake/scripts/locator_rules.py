@@ -53,24 +53,34 @@ def tag_of(action):
 
 class Taint:
     """Recorded strings of a run: anything derived from an input that contains one is never written
-    (case-insensitive). Owner-given names (file labels, module ids) use `exact=True`, as leak_check does."""
+    (case-insensitive). Owner-given names (file labels, module ids) use `exact=True`, as leak_check does.
+    Canon-aware (fix round 3): canon(s) is also searched for afcore.canon of each recorded string, as the gate does."""
 
     def __init__(self, values=()):
-        self.idx = ({}, {})  # prefix of MIN_LEN -> length -> values (folded, exact)
+        # prefix of MIN_LEN -> length -> values: (folded, exact) as given, then (folded, exact) canonical forms
+        self.idx = ({}, {}, {}, {})
         for v in values:
-            v = v.strip()
-            if len(v) >= leak_check.MIN_LEN and v.lower() not in leak_check.IGNORED:
-                for k, w in ((0, v.lower()), (1, v)):
-                    self.idx[k].setdefault(w[:leak_check.MIN_LEN], {}).setdefault(len(w), set()).add(w)
+            for base, w0 in ((0, v.strip()), (2, afcore.canon(v))):
+                if len(w0) >= leak_check.MIN_LEN and w0.lower() not in leak_check.IGNORED:
+                    for k, w in ((base, w0.lower()), (base + 1, w0)):
+                        self.idx[k].setdefault(w[:leak_check.MIN_LEN], {}).setdefault(len(w), set()).add(w)
 
-    def hit(self, s, exact=False):
-        s = (s or "") if exact else (s or "").lower()
-        idx, k = self.idx[1 if exact else 0], leak_check.MIN_LEN
+    @staticmethod
+    def _hit(idx, s):
+        k = leak_check.MIN_LEN
         for i in range(len(s) - k + 1):
             for n, vs in idx.get(s[i:i + k], {}).items():
                 if s[i:i + n] in vs:
                     return True
         return False
+
+    def hit(self, s, exact=False):
+        """True when `s` contains a recorded string, or canon(s) contains a recorded string's canonical form."""
+        s = s or ""
+        c = afcore.canon(s)
+        if exact:
+            return self._hit(self.idx[1], s) or self._hit(self.idx[3], c)
+        return self._hit(self.idx[0], s.lower()) or self._hit(self.idx[2], c.lower())
 
 
 # ------------------------------------------------------------------ XPath

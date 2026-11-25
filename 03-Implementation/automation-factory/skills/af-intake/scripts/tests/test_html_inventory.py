@@ -16,7 +16,10 @@ import html_inventory as hi  # noqa: E402
 import sanitize_html as sh  # noqa: E402
 import leak_check  # noqa: E402
 import afcore  # noqa: E402
-from test_sanitize_html import PROBE3  # noqa: E402
+from test_sanitize_html import FALLBACK, PROBE3, PROBE4, UNSANITIZABLE  # noqa: E402
+
+OWNER_PROBE = "<td>Patient\n    Name</td><td>Referral+Status</td><th>Patient Name</th><th>Referral Status</th>"
+OWNER_LITERALS = {"Patient Name", "Referral Status"}
 
 PAGES = sorted(n for n in os.listdir(FIX) if n.startswith("page_") and n.endswith(".html"))
 
@@ -257,6 +260,39 @@ class CliTests(unittest.TestCase):
             self.assertEqual(code, 1, rel)
             self.assertIn("refused", out)
             self.assertNotIn("Jane Roe", out)
+
+    def _stdout_clean(self, name, raw, owner_literals=frozenset()):
+        p = self.write("01-Resources/sanitized/%s.html" % name, sh.sanitize_html(raw)[0])
+        code, out = self.run_cli(p)
+        self.assertEqual(code, 0, out)
+        m = leak_check.ValueMatcher(leak_check.collect_from_html(raw), owner_literals)
+        self.assertEqual(m.hits(out), [], name)  # the gate's own matching on stdout
+        return json.loads(out)
+
+    def test_probe4_and_fallback_stdout_passes_gate(self):
+        # fix round 3: joined pieces never reach stdout, neither as attributes nor as suggestions
+        for name, raw in dict(PROBE4, fallback=FALLBACK).items():
+            with self.subTest(probe=name):
+                inv = self._stdout_clean(name, raw)
+                self.assertNotIn("Kim", json.dumps(inv))
+        self.assertFalse([s for e in hi.inventory(PROBE4["comment_join"]) for s in e["suggested"]
+                          if "Kim" in s["value"]])
+
+    def test_owner_literal_probe_stdout_passes_gate(self):
+        # fix round 3 (probe6): canonical owner-literal variants; the step document's literals pass too
+        inv = self._stdout_clean("owner", OWNER_PROBE, OWNER_LITERALS)
+        self.assertEqual(inv, [])
+        self.write("02-Design/step-document.json", json.dumps({"owner_literals": sorted(OWNER_LITERALS)}))
+        vals = leak_check.collect_from_html(OWNER_PROBE)
+        self.assertEqual(leak_check.scan(self.tmp, vals, owner_literals=OWNER_LITERALS), [])
+
+    def test_unsanitizable_page_refused(self):
+        raw = self.write("01-Resources/raw/u.html", UNSANITIZABLE)
+        code, out = self.run_cli(raw, "--allow-raw")
+        self.assertEqual(code, 1)
+        self.assertIn("self-check", out)
+        with self.assertRaises(sh.SanitizeError):
+            hi.inventory(UNSANITIZABLE)
 
     def test_probe3_stdout_passes_gate(self):
         # fix round 2: inventory stdout of each sanitized probe holds nothing the gate finds

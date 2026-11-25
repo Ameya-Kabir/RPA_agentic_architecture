@@ -16,12 +16,14 @@ Collects recorded values (spec section 12) from raw inputs (default <root>/01-Re
   data (`value`, text-like attributes the text rule replaces, @role / @for failing their rule, every data-* that
   is not a test hook (afcore.TEST_HOOK_ATTRS), any dynamic value);
   href/src URL values (query/fragment values, dynamic path segments); dynamic id / name / class / data-* tokens.
-Values shorter than 4 chars and true/false/null/none are ignored. Then every text file of the project (outside
-raw/target/.git/node_modules/.venv/__pycache__) is searched for each value, raw or JSON/HTML/XML/URL-escaped.
+Values shorter than 4 chars and true/false/null/none (and sanitize_html's marker [text]) are ignored. Then every
+text file of the project (outside raw/target/.git/node_modules/.venv/__pycache__) is searched for each value, raw or
+JSON/HTML/XML/URL-escaped, and in canonical form (afcore.canon) in canon(file text) (ValueMatcher).
 Findings name the file and `recorded value #k (length n)`; the value itself is never printed.
 LK0 unreadable input, LK1 leak, LK2 nothing to check against (warn by default, error with --raw), LK3 step
 document invalid so its owner literals were ignored (warn).
-Owner literals (spec 7.4) from a valid <root>/02-Design/step-document.json are exempt, by exact match only.
+Owner literals (spec 7.4) from a valid <root>/02-Design/step-document.json are exempt: a value equal to one,
+exactly or in canonical form (canon(value) == canon(literal)); nothing else.
 """
 import argparse
 import codecs
@@ -40,7 +42,8 @@ import validate_contract  # noqa: E402
 from afcore import Finding  # noqa: E402
 
 MIN_LEN = 4
-_IGNORED = frozenset(("true", "false", "null", "none"))
+# "[text]" is sanitize_html's marker for a replaced text node: never recorded data (a re-sanitized page holds it).
+_IGNORED = frozenset(("true", "false", "null", "none", "[text]"))
 IGNORED = _IGNORED
 TEXT_EXTS = (".json", ".md", ".java", ".html", ".htm", ".txt", ".xml", ".properties", ".csv",
              ".yaml", ".yml", ".psw", ".psp", ".js", ".ts", ".py")
@@ -478,22 +481,69 @@ def _read_text(path):
     return data.decode("utf-8-sig", errors="replace")
 
 
-def scan(project_root, values, owner_literals=frozenset(), exclude=()):
-    """LK1 error per (file, value) pair found, raw or escaped, in a text file outside the skipped dirs.
+_INDEX_MIN_FORMS = 2000  # above this many search forms, ValueMatcher uses a prefix index (same results)
 
-    A value is found when any of its search_forms occurs in the file text, or its canonical form (afcore.canon,
-    at least MIN_LEN chars) occurs in the canonical form of the file text (computed once per file). Each
-    (file, value) pair is reported once. A value exactly equal (case-sensitive) to an owner literal is dropped;
-    nothing else is.
+
+def _index(entries):
+    """{prefix of MIN_LEN: {length: {form: {k}}}} for (form, k) entries."""
+    idx = {}
+    for f, k in entries:
+        idx.setdefault(f[:MIN_LEN], {}).setdefault(len(f), {}).setdefault(f, set()).add(k)
+    return idx
+
+
+def _find(idx, text):
+    found = set()
+    for i in range(len(text) - MIN_LEN + 1):
+        by_len = idx.get(text[i:i + MIN_LEN])
+        if by_len:
+            for n, forms in by_len.items():
+                ks = forms.get(text[i:i + n])
+                if ks:
+                    found |= ks
+    return found
+
+
+class ValueMatcher:
+    """The gate's matching, defined once (scan, sanitize_html's and journey_to_stepdoc's self-checks use it).
+
+    A value is found in a text when any of its search_forms occurs in the text, or its canonical form
+    (afcore.canon, at least MIN_LEN chars, not an ignored word) occurs in canon(text). A value equal to a valid
+    owner literal, exactly or in canonical form (canon(value) == canon(literal)), is exempt. `values` lists the
+    checked values in report order (sorted); hits(text) returns their indices.
     """
-    owned = frozenset(l.strip() for l in owner_literals if afcore.is_valid_owner_literal(l))
-    ordered = sorted(v for v in values if v not in owned)
-    forms = [search_forms(v) for v in ordered]
-    canons = [afcore.canon(v) for v in ordered]
-    canons = [c if len(c) >= MIN_LEN and c.lower() not in _IGNORED else None for c in canons]
+
+    def __init__(self, values, owner_literals=frozenset()):
+        owned = frozenset(l.strip() for l in owner_literals if afcore.is_valid_owner_literal(l))
+        owned_canon = frozenset(afcore.canon(l) for l in owned)
+        self.values = sorted(v for v in values if v not in owned and afcore.canon(v) not in owned_canon)
+        self.forms = [search_forms(v) for v in self.values]
+        canons = [afcore.canon(v) for v in self.values]
+        self.canons = [c if len(c) >= MIN_LEN and c.lower() not in _IGNORED else None for c in canons]
+        self._idx = None
+        if sum(len(fs) for fs in self.forms) > _INDEX_MIN_FORMS:
+            self._idx = (_index((f, k) for k, fs in enumerate(self.forms) for f in fs),
+                         _index((c, k) for k, c in enumerate(self.canons) if c is not None))
+
+    def hits(self, text):
+        """Sorted indices (into self.values) of the values found in `text`."""
+        ctext = afcore.canon(text)
+        if self._idx is not None:
+            return sorted(_find(self._idx[0], text) | _find(self._idx[1], ctext))
+        return [k for k, (fs, cv) in enumerate(zip(self.forms, self.canons))
+                if any(f in text for f in fs) or (cv is not None and cv in ctext)]
+
+
+def scan(project_root, values, owner_literals=frozenset(), exclude=()):
+    """LK1 error per (file, value) pair found (ValueMatcher), in a text file outside the skipped dirs.
+
+    canon(file text) is computed once per file; each (file, value) pair is reported once. A value equal to an
+    owner literal, exactly or in canonical form, is dropped; nothing else is.
+    """
+    m = ValueMatcher(values, owner_literals)
     excl = [os.path.join(project_root, "01-Resources", "raw")] + list(exclude)
     findings = []
-    if not ordered:
+    if not m.values:
         return findings
     for path in afcore.walk_files(project_root, TEXT_EXTS, skip_dirs=SKIP_DIRS):
         if any(_is_within(path, e) for e in excl):
@@ -504,10 +554,9 @@ def scan(project_root, values, owner_literals=frozenset(), exclude=()):
         except OSError:
             findings.append(Finding("LK0", "error", rel, "file could not be read"))
             continue
-        ctext = afcore.canon(text)
-        for k, (v, fs, cv) in enumerate(zip(ordered, forms, canons), 1):
-            if any(f in text for f in fs) or (cv is not None and cv in ctext):
-                findings.append(Finding("LK1", "error", rel, "recorded value #%d (length %d) found" % (k, len(v))))
+        for k in m.hits(text):
+            findings.append(Finding("LK1", "error", rel, "recorded value #%d (length %d) found"
+                                    % (k + 1, len(m.values[k]))))
     return findings
 
 

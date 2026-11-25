@@ -24,6 +24,18 @@ PROBE3 = {
     "dbl_url": "<td>Kim Lee</td><input id='Kim%252BLee'>",
     "unq_then_unesc": "<td>Kim &amp; Lee</td><input id='Kim%20%26amp%3Bamp%3B%20Lee'>",
 }
+# Re-review probes (fix round 3): kept pieces that join into a collected value.
+PROBE4 = {
+    "class_whole": "<td>Kim Lee</td><button class='Kim Lee' type='button'>Go</button>",
+    "class_pct": "<td>Kim Lee</td><div role='button' class='Kim%20 Lee'>x</div>",
+    "comment_join": "<td>Kim Lee</td><button>Kim<!--x--> Lee</button>",
+    "script_join": "<td>Kim Lee</td><label>Kim<script>1</script> Lee</label>",
+    "style_join": "<td>Kim Lee</td><label>Kim<style>p{}</style> Lee</label>",
+    "pi_join": "<td>Kim Lee</td><label>Kim<?x?> Lee</label>",
+}
+# Kept pieces that only form a collected value across an emitted tag: only the final self-check sees it.
+FALLBACK = "<td>Kim&quot;&gt;Lee</td><label title='Kim'>Lee</label><input id='userBox' class='wide'>"
+UNSANITIZABLE = "<td>label&gt;</td><label>Name</label>"
 
 
 def read_fixture(name):
@@ -193,6 +205,38 @@ class AttributeTests(unittest.TestCase):
         self.assertEqual(san(PROBE3["rev_text"]), "<td>[text]</td><label>[text]</label>")
         self.assertEqual(san(PROBE3["dbl_url"]), "<td>[text]</td><input>")
 
+    def test_joined_pieces_never_form_a_collected_value(self):
+        # fix round 3 (probe4/5): whole class value, text runs across dropped comment/script/style/PI
+        for name, html in PROBE4.items():
+            with self.subTest(probe=name):
+                out, counts = sh.sanitize_html(html)
+                self.assertGreater(counts["parity_dropped"], 0)
+                self.assertEqual(counts["fallback_strict"], 0)
+                ctext = afcore.canon(out)
+                for v in leak_check.collect_from_html(html):
+                    self.assertNotIn(afcore.canon(v), ctext)
+        self.assertEqual(san(PROBE4["class_whole"]), '<td>[text]</td><button type="button">Go</button>')
+        self.assertEqual(san(PROBE4["comment_join"]), "<td>[text]</td><button>[text]</button>")
+        self.assertEqual(san(PROBE4["script_join"]), "<td>[text]</td><label>[text]</label>")
+        self.assertIn('<div role="button">', san(PROBE4["class_pct"]))
+        # a run that does not join into a value is still kept as it was
+        self.assertEqual(san("<td>Kim Lee</td><label>User<!--x--> ID</label>"), "<td>[text]</td><label>User ID</label>")
+        self.assertEqual(san("<button class='btn primary'>Save</button>"),
+                         '<button class="btn primary">Save</button>')
+
+    def test_self_check_falls_back_to_strict(self):
+        out, counts = sh.sanitize_html(FALLBACK)
+        self.assertEqual(counts["fallback_strict"], 1)
+        self.assertEqual(out, '<td>[text]</td><label>[text]</label><input id="userBox">')
+        self.assertEqual(sh.sanitize_html("<label>User ID</label>")[1]["fallback_strict"], 0)
+        self.assertEqual(set(counts), {"text_replaced", "values_cleared", "scripts_dropped", "parity_dropped",
+                                       "fallback_strict"})
+
+    def test_self_check_error_when_strict_still_hits(self):
+        with self.assertRaises(sh.SanitizeError) as cm:
+            sh.sanitize_html(UNSANITIZABLE)
+        self.assertNotIn("label>", str(cm.exception))
+
     def test_parity_hit_written_form(self):
         pt = sh.parity_taint("<td>Tom &amp;amp; Co</td>")
         self.assertTrue(sh.parity_hit(pt, "Tom & Co"))               # text: escape(quote=False) -> Tom &amp; Co
@@ -230,7 +274,8 @@ class StructureTests(unittest.TestCase):
         for gone in ("pat.doe", "Jane Roe", "Kim", "Rowan", "<script", "<style", "<!--", ".x{}", "xml-stylesheet"):
             self.assertNotIn(gone, out)
         self.assertEqual(counts["scripts_dropped"], 2)
-        self.assertEqual(set(counts), {"text_replaced", "values_cleared", "scripts_dropped", "parity_dropped"})
+        self.assertEqual(set(counts), {"text_replaced", "values_cleared", "scripts_dropped", "parity_dropped",
+                                       "fallback_strict"})
         self.assertIn("<p>[text]</p>", out)
 
     def test_doctype_normalized(self):
@@ -311,6 +356,15 @@ class LeakParityTests(unittest.TestCase):
                 self.assertTrue(values)
                 self.assertEqual(leak_check.scan(self.tmp, values), [])
 
+    def test_probe4_and_fallback_pass_leak_check(self):
+        # fix round 3: joins, class whole value and the strict fallback, end to end through the gate
+        cases = dict(PROBE4, fallback=FALLBACK)
+        for name, html in cases.items():
+            with self.subTest(probe=name):
+                values = self.place(name + ".html", html)
+                self.assertTrue(values)
+                self.assertEqual(leak_check.scan(self.tmp, values), [])
+
     def test_raw_copy_outside_raw_is_caught(self):
         # control: the same check does find the raw page when it is not sanitized
         html = read_fixture("page_table.html")
@@ -377,6 +431,21 @@ class CliTests(unittest.TestCase):
         code, out = self.run_cli(os.path.join(self.tmp, "nope.html"), os.path.join(self.tmp, "o.html"))
         self.assertEqual(code, 1)
         self.assertNotIn(self.tmp, out)
+
+    def test_cli_self_check_error_writes_nothing(self):
+        src = os.path.join(self.tmp, "raw", "p.html")
+        dst = os.path.join(self.tmp, "sanitized", "p.html")
+        os.makedirs(os.path.dirname(src))
+        with open(src, "w", encoding="utf-8") as f:
+            f.write(UNSANITIZABLE)
+        code, out = self.run_cli(src, dst)
+        self.assertEqual(code, 1)
+        self.assertIn("self-check", out)
+        self.assertNotIn("label&gt;", out)
+        self.assertFalse(os.path.exists(dst))
+        code, out = self.run_cli(os.path.join(FIX, "page_login.html"), dst)
+        self.assertEqual(code, 0, out)
+        self.assertIn("fallback_strict=0", out)
 
 
 if __name__ == "__main__":

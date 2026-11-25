@@ -7,7 +7,9 @@ Usage: python -I -B journey_to_stepdoc.py <journey.json>... --project N --out <s
 Every recorded value is replaced on the way (spec section 12, rules in locator_rules.py): values become
 ${parameters}, text predicates that classify_text replaces become ${<locator>_text}, dynamic ids are never kept,
 page URLs (scheme + host + path, dynamic segments -> {id}) go only into the notes. Nothing recorded is ever printed;
-output is counts only. Exit 0 written, 1 refused or failed. An existing output that is reviewed is refused without
+output is counts only. Exit 0 written, 1 refused or failed. Before anything is written, the step document and
+the notes are searched for every value leak_check collects from the journeys, by the gate's own matching; any hit
+is J4 ("output failed self-check: N values", no value named) and nothing is written. An existing output that is reviewed is refused without
 --force; an output that cannot be read, or (with --merge) is not a JSON object, is refused even with --force.
 """
 import argparse
@@ -520,7 +522,22 @@ def build_stepdoc_from_journeys(items, project, manifest=None, reserved=None):
                                    for o in outputs]},
            "locators": locators, "modules": modules,
            "flow": [m["id"] for m in modules if m["id"] not in called], "open_questions": oq}
-    return doc, _notes(project, rows, urls, overlap_notes, near, modules, oq, stems)
+    notes = _notes(project, rows, urls, overlap_notes, near, modules, oq, stems)
+    _self_check([j for _, j in items], doc, notes)
+    return doc, notes
+
+
+def _self_check(journeys, doc, notes):
+    """J4 when the step document (as dump_json writes it) or the notes hold a value the gate collects from the
+    journeys, by the gate's own matching (leak_check.ValueMatcher). Names no value; nothing is written."""
+    values = set()
+    for j in journeys:
+        values |= leak_check.collect_from_journey(j)
+    m = leak_check.ValueMatcher(values)
+    text = json.dumps(doc, indent=2, ensure_ascii=False) + "\n" + notes
+    n = len(m.hits(text))
+    if n:
+        raise JourneyError("output", "output failed self-check: %d values" % n, "J4")
 
 
 def _near_reason(a, b, r, stems):
