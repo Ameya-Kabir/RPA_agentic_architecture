@@ -1,6 +1,8 @@
 import contextlib
+import importlib.util
 import io
 import os
+import random
 import sys
 import tempfile
 import unicodedata
@@ -251,22 +253,45 @@ class AfcoreTests(unittest.TestCase):
         self.assertEqual(v(""), ("",))
         self.assertEqual(v(None), ("",))
         # the full strip is never inside the loop: '%' + removed mark + hex letters stays as written
-        self.assertEqual(v("%&lrm;BedSmith"), ("%BedSmith",))
-        self.assertEqual(v("%" + lrm + "41"), ("%41",))
-        self.assertEqual(p("%&lrm;BedSmith"), (("%" + lrm + "BedSmith", "%BedSmith"),))
+        # (fix round 2: variant C, canon as of 8c91333, removes it inside the loop and decodes '%Be' away; A keeps it)
+        self.assertEqual(v("%&lrm;BedSmith"), ("%BedSmith", fffd + "dSmith"))
+        self.assertEqual(v("%" + lrm + "41"), ("%41", "A"))  # A keeps '%41'; C (8c91333) decodes it
+        self.assertEqual(p("%&lrm;BedSmith"),
+                         (("%" + lrm + "BedSmith", "%BedSmith"), (fffd + "dSmith", fffd + "dSmith")))
         # one of the original six inside the loop joins '%Be' (variant A decodes it away); variant B keeps it
         self.assertEqual(v("%&#8203;BedSmith"), (fffd + "dSmith", "%BedSmith"))
         self.assertEqual(p("%&shy;BedSmith")[1], ("%" + chr(0xAD) + "BedSmith", "%BedSmith"))
         self.assertEqual(p("Kim%E2%80%8BLee"), (("KimLee", "KimLee"), ("Kim" + zwsp + "Lee", "KimLee")))
         self.assertEqual(v("Kim%E2%80%8BLee"), ("KimLee",))
         # pre-strip form: the length MIN_LEN tests use
-        self.assertEqual(p("Kim" + lrm), (("Kim" + lrm, "Kim"),))
+        self.assertEqual(p("Kim" + lrm), (("Kim" + lrm, "Kim"), ("Kim", "Kim")))  # C's pre: 8c91333 canon
         # canon is variant A
         for s in ("%&#8203;BedSmith", "Kim&lrm;Lee", "Tom &amp;amp; Co", "a" + chr(1) + "b"):
             self.assertEqual(afcore.canon(s), v(s)[0])
         self.assertTrue(afcore.is_invisible(chr(0xE0FFF)))
         self.assertFalse(afcore.is_invisible("\t"))
         self.assertFalse(afcore.is_invisible(chr(0x2800)))
+
+    def test_canon_forms_pre_strip_equal_the_references(self):
+        # Task 8b fix round 2: A's pre-strip form is canon before Task 8b, C's is canon as of 8c91333 (the frozen,
+        # test-only copies in this folder); B and C equal A when their loop is not needed
+        def load(name):
+            spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, name + ".py"))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+        pre8b, c8, fuzz = load("_reference_pre8b"), load("_reference_8c91333"), load("_fuzz8b")
+        lrm = chr(0x200E)
+        texts = ["Smith%" + lrm + "20Jones", "Tom &a" + lrm + "mp; Co", "Smith&" + lrm + "#32;Jones", "Kim Lee",
+                 "%&#8203;BedSmith", "%&lrm;BedSmith", "Kim%E2%80%8BLee", ""]
+        texts += [t for _, _, t in fuzz.fuzz_cases(random.Random(99), 1500)]
+        for t in texts:
+            f = afcore.canon_forms(t)
+            self.assertEqual(f["A"][0], pre8b.canon(t), ascii(t))
+            self.assertEqual(f["C"][0], c8.canon(t), ascii(t))
+            for pre, post in f.values():
+                self.assertEqual(post, " ".join(afcore.strip_invisible(pre).split()), ascii(t))
+        self.assertEqual(afcore.canon_forms("Kim Lee"), dict.fromkeys("ABC", ("Kim Lee", "Kim Lee")))
 
     def test_aria_token_allowlist_other_aria_is_text(self):
         # ruling 2026-11-22 (fix round 1): a closed allowlist of token ARIA attributes; any other aria-* is text

@@ -1,11 +1,23 @@
 """The shared locator rules (journey intake now, HTML intake next), imported directly."""
+import importlib.util
 import os
+import random
 import sys
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 import locator_rules as lr  # noqa: E402
+
+CORE_TESTS = os.path.join(HERE, "..", "..", "..", "af-standards-core", "scripts", "tests")
+
+
+def load_core_test_module(name):
+    """A module of af-standards-core's test folder (the frozen references and the fuzz generator), by path."""
+    spec = importlib.util.spec_from_file_location("core_" + name, os.path.join(CORE_TESTS, name + ".py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 class LocatorRulesTests(unittest.TestCase):
@@ -26,6 +38,32 @@ class LocatorRulesTests(unittest.TestCase):
         self.assertFalse(t.hit("KIM%20lee", exact=True))
         self.assertFalse(t.hit("Kimberly"))
         self.assertFalse(t.hit("AB"))  # canon of a value shorter than MIN_LEN never taints
+
+    def test_taint_short_variant_and_marks(self):
+        # Task 8b fix round 2 (probe19): a variant shorter than MIN_LEN is searched plainly, never via the 4-char index
+        lrm = chr(0x200E)
+        for v, t in (("Kim" + lrm, "Kim&lrm;x"), ("Kim" + lrm, "Kim" + lrm + "x"), ("Kim" + lrm, "Kimx"),
+                     ("Bo" + lrm + lrm, "Bo&lrm;&lrm;x")):
+            self.assertTrue(lr.Taint([v]).hit(t), ascii(t))
+            self.assertTrue(lr.Taint([v]).hit(t, exact=True), ascii(t))
+        self.assertFalse(lr.Taint(["Kim" + lrm]).hit("Kix"))
+        self.assertTrue(lr.Taint(["Smith Jones"]).hit("Smith%" + lrm + "20Jones"))  # variant C (probe18)
+
+    def test_taint_no_match_lost_against_references(self):
+        # Task 8b fix round 2: seeded differential vs the frozen pre-8b and 8c91333 Taint (test-only references in
+        # af-standards-core/scripts/tests), one Taint per value and one per case, folded and exact
+        refs = [load_core_test_module(n) for n in ("_reference_pre8b", "_reference_8c91333")]
+        fuzz = load_core_test_module("_fuzz8b")
+        lost = []
+        for case, (vals, _, text) in enumerate(fuzz.fuzz_cases(random.Random(4711), 1500)):
+            for exact in (False, True):
+                for v in sorted(vals):
+                    if any(ref.Taint([v]).hit(text, exact=exact) for ref in refs) and \
+                            not lr.Taint([v]).hit(text, exact=exact):
+                        lost.append((case, exact, "one"))
+                if any(ref.Taint(vals).hit(text, exact=exact) for ref in refs) and not lr.Taint(vals).hit(text, exact):
+                    lost.append((case, exact, "all"))
+        self.assertEqual(lost, [])
 
     def test_parameterize_text(self):
         used = set()

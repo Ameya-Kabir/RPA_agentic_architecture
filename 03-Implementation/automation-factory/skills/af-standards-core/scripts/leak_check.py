@@ -580,75 +580,98 @@ def _eligible(pre):
 
 
 def value_forms(value):
-    """(variants, bare, flats): the canonical forms a recorded value is matched by (Task 8b fix round 1).
+    """(variants, bare, flats, c_flat): the canonical forms a recorded value is matched by (Task 8b fix rounds 1-2).
 
-    For each pair of afcore.canon_pairs(value) whose pre-strip form is at least MIN_LEN long and not an ignored
-    word (the length before the full strip counts, so stripping never drops a value): the variant goes to
+    For each canon variant (afcore.canon_forms: A, B, C) whose pre-strip form is at least MIN_LEN long and not an
+    ignored word (the length before the full strip counts, so stripping never drops a value): the variant goes to
     `variants`, or, when stripping leaves nothing, the pre-strip form goes to `bare` (matched against the text's
-    pre-strip forms, as before Task 8b). `flats`: no_space(variant) for each pair whose no_space(pre) passes the
-    same test, when not empty.
+    pre-strip forms, as before Task 8b). `flats`: no_space(variant) for each variant whose no_space(pre) passes the
+    same test, when not empty. `c_flat`: no_space of C's pre-strip form (canon as of 8c91333) when it passes, else
+    None: the whitespace-free form of commit 8c91333, kept so no match of it is lost.
     """
     variants, bare, flats = [], [], []
-    for pre, post in afcore.canon_pairs(value):
+    forms = afcore.canon_forms(value)
+    for pre, post in forms.values():
         if _eligible(pre):
             (variants if post else bare).append(post or pre)
         f = no_space(post)
         if f and _eligible(no_space(pre)):
             flats.append(f)
-    return tuple(dict.fromkeys(variants)), tuple(dict.fromkeys(bare)), tuple(dict.fromkeys(flats))
+    cf = no_space(forms["C"][0])
+    return (tuple(dict.fromkeys(variants)), tuple(dict.fromkeys(bare)), tuple(dict.fromkeys(flats)),
+            cf if _eligible(cf) else None)
 
 
 class _Texts:
-    """The forms of one text a ValueMatcher compares against: `posts` (its canon variants) and `pres` (their
-    pre-strip forms)."""
+    """The forms of one text a ValueMatcher compares against: `posts` (its canon variants), `pres` (their
+    pre-strip forms) and `c_pre` (variant C's pre-strip form)."""
 
-    def __init__(self, pairs):
-        self.pres = tuple(dict.fromkeys(p for p, _ in pairs))
-        self.posts = tuple(dict.fromkeys(v for _, v in pairs))
+    def __init__(self, forms):
+        self.pres = tuple(dict.fromkeys(p for p, _ in forms.values()))
+        self.posts = tuple(dict.fromkeys(v for _, v in forms.values()))
+        self.c_pre = forms["C"][0]
+
+
+class _Entries:
+    """Per-value search strings of one kind. With `indexed`, those at least MIN_LEN long go into a prefix index
+    and the shorter ones (a 2- or 3-character variant such as `Kim` from `Kim<LRM>`) are kept for a plain
+    substring search; without, every string is searched plainly."""
+
+    def __init__(self, per_value, indexed):
+        self.per_value = per_value
+        self.idx = None
+        if indexed:
+            self.idx = _index((e, k) for k, es in enumerate(per_value) for e in es if len(e) >= MIN_LEN)
+            self.short = [(k, tuple(e for e in es if e and len(e) < MIN_LEN)) for k, es in enumerate(per_value)]
+            self.short = [(k, es) for k, es in self.short if es]
+
+    def find(self, texts):
+        """Indices k with any per_value[k] string in any of `texts`."""
+        if self.idx is None:
+            return {k for k, es in enumerate(self.per_value) if any(e in t for e in es for t in texts)}
+        found = set()
+        for t in texts:
+            found |= _find(self.idx, t)
+        found.update(k for k, es in self.short if any(e in t for e in es for t in texts))
+        return found
 
 
 class ValueMatcher:
     """The gate's matching, defined once (scan, sanitize_html's and journey_to_stepdoc's self-checks use it).
 
-    A value is found in a text when any of its search_forms occurs in the text, or any of its canon variants
-    (value_forms: afcore.canon_variants whose pre-strip form is at least MIN_LEN chars and not an ignored word)
-    occurs in any canon variant of the text. A value equal to a valid owner literal, exactly or in canonical form
-    as before Task 8b (canon variant A without the full strip), is exempt. `values` lists the checked values in
-    report order (sorted); hits(text) returns their indices.
+    A value is found in a text when any of its search_forms occurs in the raw text, or any of its canon variants
+    (value_forms: afcore canon variants A, B and C whose pre-strip form is at least MIN_LEN chars and not an
+    ignored word) occurs in any canon variant of the text; this holds for every file type. A value equal to a
+    valid owner literal, exactly or in canonical form as before Task 8b (variant A's pre-strip form), is exempt.
+    `values` lists the checked values in report order (sorted); hits(text) returns their indices.
     For HTML (hits(..., html=True)) both rendered views are matched the same way (search forms in every canon
     variant and pre-strip form of the view), and each value's whitespace-free forms (value_forms flats) are
     searched in no_space of every canon variant of view J; in that comparison a value whose whitespace-free form
-    equals no_space of an owner literal's canon variant is exempt too.
+    equals no_space of an owner literal's canon variant is exempt too (and 8c91333's own flat form by its own
+    rule). Strings shorter than MIN_LEN are never indexed: they are searched plainly, in either mode.
     """
 
     def __init__(self, values, owner_literals=frozenset()):
         owned = frozenset(l.strip() for l in owner_literals if afcore.is_valid_owner_literal(l))
-        owned_pairs = [afcore.canon_pairs(l) for l in owned]
-        owned_pre = frozenset(ps[0][0] for ps in owned_pairs)  # canon as before Task 8b
-        owned_flat = frozenset(no_space(v) for ps in owned_pairs for _, v in ps)
-        self.values = sorted(v for v in values if v not in owned and afcore.canon_pairs(v)[0][0] not in owned_pre)
+        owned_forms = [afcore.canon_forms(l) for l in owned]
+        owned_pre = frozenset(f["A"][0] for f in owned_forms)  # canon as before Task 8b
+        owned_flat = frozenset(no_space(v) for f in owned_forms for _, v in f.values())
+        owned_c_flat = frozenset(no_space(f["C"][0]) for f in owned_forms)  # 8c91333's rule
+        self.values = sorted(v for v in values if v not in owned and afcore.canon_forms(v)["A"][0] not in owned_pre)
         self.forms = [search_forms(v) for v in self.values]
         vf = [value_forms(v) for v in self.values]
         self.variants = [f[0] for f in vf]
         self.bare = {k: f[1] for k, f in enumerate(vf) if f[1]}
-        self.flats = [tuple(x for x in f[2] if x not in owned_flat) for f in vf]
-        self._idx = None
-        if sum(len(fs) for fs in self.forms) > _INDEX_MIN_FORMS:
-            self._idx = (_index((f, k) for k, fs in enumerate(self.forms) for f in fs),
-                         _index((c, k) for k, cs in enumerate(self.variants) for c in cs),
-                         _index((f, k) for k, fs in enumerate(self.flats) for f in fs))
-
-    def _any(self, i, entries, texts):
-        """Indices k with any entries[k] in any of `texts` (the prefix index i when indexed)."""
-        if self._idx is not None:
-            found = set()
-            for t in texts:
-                found |= _find(self._idx[i], t)
-            return found
-        return {k for k, es in enumerate(entries) if any(e in t for e in es for t in texts)}
+        self.flats = [tuple(dict.fromkeys([x for x in f[2] if x not in owned_flat] +
+                                          ([f[3]] if f[3] is not None and f[3] not in owned_c_flat else [])))
+                      for f in vf]
+        indexed = sum(len(fs) for fs in self.forms) > _INDEX_MIN_FORMS
+        self._idx = indexed or None
+        self._entries = (_Entries(self.forms, indexed), _Entries(self.variants, indexed),
+                         _Entries(self.flats, indexed))
 
     def _match(self, form_texts, t):
-        found = self._any(0, self.forms, form_texts) | self._any(1, self.variants, t.posts)
+        found = self._entries[0].find(form_texts) | self._entries[1].find(t.posts)
         if self.bare:
             found |= {k for k, bs in self.bare.items() if any(b in p for b in bs for p in t.pres)}
         return found
@@ -658,12 +681,13 @@ class ValueMatcher:
         (rendered_raw: J joined across every tag, S spaced at every tag) are matched by the same rules too, and
         each value's whitespace-free forms are searched in view J with all whitespace removed: a rendering that
         needs a space at one tag boundary and a join at another is in neither view."""
-        found = self._match((text,), _Texts(afcore.canon_pairs(text)))
+        found = self._match((text,), _Texts(afcore.canon_forms(text)))
         if html:
-            jt, st = (_Texts(afcore.canon_pairs(v)) for v in rendered_raw(text))
+            jt, st = (_Texts(afcore.canon_forms(v)) for v in rendered_raw(text))
             for t in (jt, st):
                 found |= self._match(tuple(dict.fromkeys(t.pres + t.posts)), t)
-            found |= self._any(2, self.flats, tuple(dict.fromkeys(no_space(v) for v in jt.posts)))
+            flat_texts = tuple(dict.fromkeys(no_space(v) for v in jt.posts + (jt.c_pre,)))
+            found |= self._entries[2].find(flat_texts)
         return sorted(found)
 
 

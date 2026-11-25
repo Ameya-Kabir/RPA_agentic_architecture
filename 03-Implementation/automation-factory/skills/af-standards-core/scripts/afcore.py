@@ -152,50 +152,88 @@ def strip_invisible(s):
     return s.translate(drop) if drop else s
 
 
-def _decode(s, table):
-    """unquote_plus and html.unescape alternated until stable (at most _CANON_PASSES), with `table` removed from
-    the input and after every pass (None: nothing removed). Returns (decoded, whether `table` removed anything)."""
-    cur = s
-    removed = False
-    if table is not None:
-        cur = s.translate(table)
-        removed = len(cur) != len(s)
+# Variant C (Task 8b fix round 2) is canon as of commit 8c91333: every Cf character and these code points removed
+# inside the decode loop (on the input and after every pass).
+_C_IGNORABLE = frozenset(chr(c) for c in (0x034F, 0x115F, 0x1160, 0x3164, 0xFFA0, *range(0xFE00, 0xFE10),
+                                          *range(0xE0100, 0xE01F0)))
+
+
+def _strip_c(s):
+    """`s` without the characters variant C removes inside its loop (Cf and _C_IGNORABLE)."""
+    if s.isascii():
+        return s
+    drop = {ord(c): None for c in set(s) if ord(c) > 127 and (c in _C_IGNORABLE or unicodedata.category(c) == "Cf")}
+    return s.translate(drop) if drop else s
+
+
+def _strip_six(s):
+    return s.translate(_INVISIBLE)
+
+
+def _decode(s, strip=None, watch=None):
+    """unquote_plus and html.unescape alternated until stable (at most _CANON_PASSES), with `strip` applied to the
+    input and after every pass (None: nothing removed).
+
+    Returns (decoded, removed, seen): `removed` when `strip` removed anything; `seen` when `watch` was true for the
+    input or any pass before `strip`.
+    """
+    removed = seen = False
+
+    def step(x):
+        nonlocal removed, seen
+        if watch is not None and not seen and watch(x):
+            seen = True
+        if strip is None:
+            return x
+        y = strip(x)
+        removed = removed or len(y) != len(x)
+        return y
+
+    cur = step(s)
     for _ in range(_CANON_PASSES):
-        nxt = htmlmod.unescape(urllib.parse.unquote_plus(cur))
-        if table is not None:
-            stripped = nxt.translate(table)
-            removed = removed or len(stripped) != len(nxt)
-            nxt = stripped
+        nxt = step(htmlmod.unescape(urllib.parse.unquote_plus(cur)))
         if nxt == cur:
             break
         cur = nxt
-    return cur, removed
+    return cur, removed, seen
 
 
-def canon_pairs(s):
-    """((pre, variant), ...) for canon variants A and B of `s`, duplicates collapsed, A first, never empty.
+def _c_only(x):
+    """True when variant C would remove a character from `x` that variant A's loop keeps."""
+    return not x.isascii() and len(_strip_c(x)) != len(_strip_six(x))
+
+
+def _pair(decoded):
+    return " ".join(decoded.split()), " ".join(strip_invisible(decoded).split())
+
+
+def canon_forms(s):
+    """{"A": (pre, variant), "B": ..., "C": ...}: the three canon variants of `s` with their pre-strip forms.
 
     Variant A: the decode loop as before Task 8b (U+200B, U+200C, U+200D, U+2060, U+FEFF and U+00AD removed inside
     the loop), then the full strip (strip_invisible) once after it, then whitespace collapsed and stripped.
     Variant B: the decode loop with nothing removed inside it, then the full strip, then whitespace collapsed.
-    `pre` is the same string without the full strip (whitespace collapsed): its length is the one MIN_LEN tests
-    use, so stripping never makes a value too short to be matched. A's `pre` is canon as it was before Task 8b.
-    The full strip is never applied inside the loop: removing a mark there could join a `%` to the hex letters
-    after it and decode the start of a value away.
+    Variant C: the decode loop of commit 8c91333 (every Cf character and U+034F, U+115F, U+1160, U+3164, U+FFA0,
+    U+FE00-U+FE0F, U+E0100-U+E01EF removed inside it), then the full strip, then whitespace collapsed.
+    `pre` is the same without the full strip (whitespace collapsed): its length is the one MIN_LEN tests use, so
+    stripping never makes a value too short to be matched. A's `pre` is canon as before Task 8b, C's is canon as
+    of 8c91333. B is decoded only when A's loop removed something and C only when A's loop met a character C
+    removes and A keeps; otherwise each equals A exactly.
     """
     s = s if isinstance(s, str) else ""
-    a, removed = _decode(s, _INVISIBLE)
-    out = [(" ".join(a.split()), " ".join(strip_invisible(a).split()))]
-    if removed:  # without any of the six characters both loops are the same
-        b, _ = _decode(s, None)
-        pair = (" ".join(b.split()), " ".join(strip_invisible(b).split()))
-        if pair != out[0]:
-            out.append(pair)
-    return tuple(out)
+    a, removed, seen = _decode(s, _strip_six, _c_only)
+    pa = _pair(a)
+    return {"A": pa, "B": _pair(_decode(s)[0]) if removed else pa,
+            "C": _pair(_decode(s, _strip_c)[0]) if seen else pa}
+
+
+def canon_pairs(s):
+    """The distinct (pre, variant) pairs of canon_forms(s), A first, never empty."""
+    return tuple(dict.fromkeys(canon_forms(s).values()))
 
 
 def canon_variants(s):
-    """The canon variants of `s` (canon_pairs without the pre-strip forms): A first, duplicates collapsed, never
+    """The distinct canon variants A, B and C of `s` (canon_pairs without the pre-strip forms): A first, never
     empty. A recorded value is found in a text when any of its variants occurs in any of the text's."""
     out = []
     for _, v in canon_pairs(s):

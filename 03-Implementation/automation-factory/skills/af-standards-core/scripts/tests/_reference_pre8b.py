@@ -1,9 +1,9 @@
 """TEST-ONLY frozen copy of the gate's matching as it was before Task 8b (commit 17495ff).
 
-Used only by test_leak_check's differential fuzz test (Task 8b fix round 1) to assert that the current
-leak_check.ValueMatcher never loses a match this logic finds. Never imported by plugin code; do not change it.
-Copied verbatim from afcore.py (canon, is_dynamic_id, is_valid_owner_literal) and leak_check.py (PageParser,
-_RenderParser, rendered_text, search_forms, _index, _find, ValueMatcher), with `afcore.` prefixes dropped.
+Used only by the differential tests (Task 8b fix rounds 1-2) to assert that the current
+leak_check.ValueMatcher and locator_rules.Taint never lose a match this logic finds. Never imported by
+plugin code; do not change it. Generated verbatim from `git show 17495ff` (afcore.py, leak_check.py,
+locator_rules.Taint), with the `afcore.` / `leak_check.` prefixes dropped.
 """
 import html as htmlmod
 import html.parser
@@ -13,8 +13,14 @@ import urllib.parse
 
 
 _DIGITS_RE = re.compile(r"\d{4,}")
+
+
 _HEX_RE = re.compile(r"[0-9a-fA-F]{8,}")
+
+
 _CANON_PASSES = 6
+
+
 _INVISIBLE = {c: None for c in (0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0x00AD)}
 
 
@@ -51,9 +57,15 @@ def is_valid_owner_literal(value):
 
 
 MIN_LEN = 4
+
+
 _IGNORED = frozenset(("true", "false", "null", "none", "[text]"))
+
+
 _VOID = frozenset(("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
                    "param", "source", "track", "wbr"))
+
+
 _SKIP_TEXT = frozenset(("script", "style"))
 
 
@@ -218,3 +230,35 @@ class ValueMatcher:
             for view in rendered_text(text):
                 found |= self._hits(view, view)
         return sorted(found)
+
+
+class Taint:
+    """Recorded strings of a run: anything derived from an input that contains one is never written
+    (case-insensitive). Owner-given names (file labels, module ids) use `exact=True`, as leak_check does.
+    Canon-aware (fix round 3): canon(s) is also searched for afcore.canon of each recorded string, as the gate does."""
+
+    def __init__(self, values=()):
+        # prefix of MIN_LEN -> length -> values: (folded, exact) as given, then (folded, exact) canonical forms
+        self.idx = ({}, {}, {}, {})
+        for v in values:
+            for base, w0 in ((0, v.strip()), (2, canon(v))):
+                if len(w0) >= MIN_LEN and w0.lower() not in _IGNORED:
+                    for k, w in ((base, w0.lower()), (base + 1, w0)):
+                        self.idx[k].setdefault(w[:MIN_LEN], {}).setdefault(len(w), set()).add(w)
+
+    @staticmethod
+    def _hit(idx, s):
+        k = MIN_LEN
+        for i in range(len(s) - k + 1):
+            for n, vs in idx.get(s[i:i + k], {}).items():
+                if s[i:i + n] in vs:
+                    return True
+        return False
+
+    def hit(self, s, exact=False):
+        """True when `s` contains a recorded string, or canon(s) contains a recorded string's canonical form."""
+        s = s or ""
+        c = canon(s)
+        if exact:
+            return self._hit(self.idx[1], s) or self._hit(self.idx[3], c)
+        return self._hit(self.idx[0], s.lower()) or self._hit(self.idx[2], c.lower())

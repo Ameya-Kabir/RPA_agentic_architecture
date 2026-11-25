@@ -22,6 +22,14 @@ USER = "user-x1"
 EMAIL = "pat.doe@mail.example.test"
 
 
+def load_reference(name):
+    """A test-only module of this folder (_reference_pre8b.py, _reference_8c91333.py, _fuzz8b.py), by path."""
+    spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, name + ".py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def event(**kw):
     base = {"eventType": "Web Click", "tagName": "INPUT"}
     base.update(kw)
@@ -662,52 +670,86 @@ class ProjectTests(unittest.TestCase):
         bare = leak_check.ValueMatcher({lrm * 4})
         self.assertEqual(bare.hits("x&lrm;&lrm;&lrm;&lrm;y"), [0])
         self.assertEqual(bare.hits("plain text", html=True), [])  # stripping to nothing never matches everything
-        self.assertEqual(leak_check.value_forms(lrm * 4), ((), (lrm * 4,), ()))
+        self.assertEqual(leak_check.value_forms(lrm * 4), ((), (lrm * 4,), (), None))
         # an ignored word is decided on the pre-strip form, the flat path on its whitespace-free pre-strip form
-        self.assertEqual(leak_check.value_forms("nu ll"), (("nu ll",), (), ()))
+        self.assertEqual(leak_check.value_forms("nu ll"), (("nu ll",), (), (), None))
 
-    def test_no_match_lost_against_pre8b(self):
-        # Task 8b fix round 1: seeded differential fuzz. Every match the frozen pre-8b matching finds
-        # (_reference_pre8b.py, test-only) is still found, as plain text and as HTML, plain and indexed matcher.
-        spec = importlib.util.spec_from_file_location("_reference_pre8b", os.path.join(HERE, "_reference_pre8b.py"))
-        ref = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(ref)
-        rnd = random.Random(8021)
-        inv = [chr(c) for c in (0x200E, 0x200B, 0x2066, 0x180E, 0xE0041, 0x034F, 0xFE0F, 0x00AD, 0x180B, 0x0001,
-                                0x007F, 0x0085, 0x001C, 0x17B4, 0xFFF0, 0x2060, 0xFEFF)]
-        atoms = ["K", "i", "m", " ", "L", "e", "a", "b", "4", "1", "%", "&", "#", ";", "x", "amp", "%41", "%20",
-                 "+", "&amp;", "&#x200E;", "&lrm;", "&shy;", "&#8203;", "%E2%80%8E", "%E2%80%8B", "&lt;", "<b>",
-                 "</b>", "<br>", "</td><td>", "\n", "\t", chr(0xA0)] + inv
-
-        def rs(lo, hi):
-            return "".join(rnd.choice(atoms) for _ in range(rnd.randint(lo, hi)))
-
-        lost, cases = [], 2400
-        for case in range(cases):
-            vals = {v.strip() for v in (rs(2, 8) for _ in range(rnd.randint(1, 6))) if len(v.strip()) >= 4}
-            vals = vals or {"Kim Lee"}
-            owners = {rs(2, 5) for _ in range(rnd.randint(0, 2))} | (
-                {rnd.choice(sorted(vals))} if rnd.random() < 0.2 else set())
-            text = rs(0, 40)
-            for _ in range(rnd.randint(0, 3)):
-                v = rnd.choice(sorted(vals))
-                w = "".join(ch + (rnd.choice(inv + ["<b></b>", "<br>", " ", "%", "&"]) if rnd.random() < 0.2 else "")
-                            for ch in v)
-                p = rnd.randint(0, len(text))
-                text = text[:p] + w + text[p:]
-            old = ref.ValueMatcher(vals, owners)
-            new = leak_check.ValueMatcher(vals, owners)
-            matchers = [new]
-            if case % 4 == 0:
-                with mock.patch.object(leak_check, "_INDEX_MIN_FORMS", 0):
-                    matchers.append(leak_check.ValueMatcher(vals, owners))
+    def test_no_match_lost_against_references(self):
+        # Task 8b fix rounds 1-2: seeded differential fuzz. Every match the frozen pre-8b matching
+        # (_reference_pre8b.py) or the frozen 8c91333 matching (_reference_8c91333.py) finds (both test-only) is still
+        # found, as plain text and as HTML, by the plain matcher and by the indexed matcher in its per-position mode
+        # (_FIND_BY_PREFIX=0): forced on small value sets, and with filler values (more than 2000 forms, more than
+        # 256 distinct prefixes) on every 20th case.
+        refs = [load_reference(n) for n in ("_reference_pre8b", "_reference_8c91333")]
+        fuzz = load_reference("_fuzz8b")
+        rnd = random.Random(8022)
+        az = "abcdefghijklmnopqrstuvwxyz"
+        filler = ["%s '&%s" % ("".join(rnd.choice(az) for _ in range(5)), "".join(rnd.choice(az) for _ in range(3)))
+                  for _ in range(300)]
+        lost, natural = [], 0
+        for case, (vals, owners, text) in enumerate(fuzz.fuzz_cases(rnd, 2000)):
+            olds = [ref.ValueMatcher(vals, owners) for ref in refs]
+            matchers = [leak_check.ValueMatcher(vals, owners)]
+            with mock.patch.object(leak_check, "_INDEX_MIN_FORMS", 0):
+                matchers.append(leak_check.ValueMatcher(vals, owners))
+            if case % 20 == 0:
+                big = leak_check.ValueMatcher(vals | set(filler), owners)
+                self.assertIsNotNone(big._idx)
+                self.assertGreater(len(big._entries[0].idx), leak_check._FIND_BY_PREFIX)
+                matchers.append(big)
+                natural += 1
             for html in (False, True):
-                want = {old.values[k] for k in old.hits(text, html=html)}
-                for m in matchers:
-                    got = {m.values[k] for k in m.hits(text, html=html)}
+                want = set().union(*({o.values[k] for k in o.hits(text, html=html)} for o in olds))
+                for n, m in enumerate(matchers):
+                    with mock.patch.object(leak_check, "_FIND_BY_PREFIX", 0 if n == 1 else leak_check._FIND_BY_PREFIX):
+                        got = {m.values[k] for k in m.hits(text, html=html)}
                     if want - got:
-                        lost.append((case, html, m._idx is not None))
+                        lost.append((case, html, n))
+        self.assertEqual(natural, 100)
         self.assertEqual(lost, [])
+
+    def test_probe18_escape_broken_by_mark(self):
+        # Task 8b fix round 2 (probe18): an escape broken by an invisible mark is found in every file type
+        # (variant C, canon as of 8c91333, removes the mark inside the decode loop), not only in HTML
+        lrm = chr(0x200E)
+        cases = [("Smith Jones", "Smith%" + lrm + "20Jones"), ("Smith Jones", "Smith%&lrm;20Jones"),
+                 ("Tom & Co", "Tom &a" + lrm + "mp; Co"), ("Smith Jones", "Smith&" + lrm + "#32;Jones"),
+                 ("Smith Jones", "Smith%2" + lrm + "0Jones"), ("O'Brien Kay", "O&#" + lrm + "39;Brien Kay")]
+        for v, t in cases:
+            with self.subTest(text=ascii(t)):
+                m = leak_check.ValueMatcher({v})
+                self.assertEqual(m.hits(t), [0])
+                self.assertEqual(m.hits("<p>%s</p>" % t, html=True), [0])
+                self.write("f.md", t)
+                self.write("f.json", json.dumps({"x": t}, ensure_ascii=False))
+                self.write("f.html", "<p>%s</p>" % t)
+                self.assertEqual(sorted(f.path for f in leak_check.scan(self.root, {v})), ["f.html", "f.json", "f.md"])
+
+    def test_probe19_short_variant_indexed(self):
+        # Task 8b fix round 2 (probe19): a variant shorter than MIN_LEN (`Kim` from `Kim<LRM>`) is never indexed; it
+        # is searched plainly, so the indexed matcher (400 filler values: more than 2000 forms and 256 prefixes)
+        # finds what the plain one finds
+        rnd = random.Random(5)
+        az = "abcdefghijklmnopqrstuvwxyz"
+        filler = {"".join(rnd.choice(az) for _ in range(5)) + " '&" + "".join(rnd.choice(az) for _ in range(3))
+                  for _ in range(400)}
+        lrm = chr(0x200E)
+        for v, t in (("Kim" + lrm, "note: Kim&lrm; here"), ("Kim" + lrm, "note: Kim" + lrm + " here"),
+                     ("Bo" + lrm + lrm, "x Bo&lrm;&lrm; y"), ("Kim" + lrm, "<p>Ki<b></b>m</p>")):
+            with self.subTest(value=ascii(v), text=ascii(t)):
+                html = t.startswith("<")
+                big = leak_check.ValueMatcher(filler | {v})
+                self.assertIsNotNone(big._idx)
+                self.assertGreater(len(big._entries[0].idx), leak_check._FIND_BY_PREFIX)
+                self.assertIn(big.values.index(v), big.hits(t, html=html))
+                with mock.patch.object(leak_check, "_FIND_BY_PREFIX", 10 ** 6):
+                    self.assertIn(big.values.index(v), big.hits(t, html=html))
+                self.assertEqual(leak_check.ValueMatcher({v}).hits(t, html=html), [0])
+        # the flats index has the same rule: a whitespace-free form shorter than MIN_LEN is searched plainly
+        v, page = "Km o" + lrm, "<p>K m<b></b>o</p>"  # J "K mo", S "K m o": only the 3-char flat "Kmo" matches
+        self.assertEqual(leak_check.ValueMatcher({v}).flats, [("Kmo",)])
+        big = leak_check.ValueMatcher(filler | {v})
+        self.assertIn(big.values.index(v), big.hits(page, html=True))
 
     def test_rendered_text(self):
         # fix round 5: two views (J joined, S spaced); comments, script and style add nothing; </br> is a tag
@@ -895,6 +937,20 @@ class OwnerLiteralTests(unittest.TestCase):
         vals = {"UserID"}
         self.assertEqual([f.path for f in leak_check.scan(self.root, vals)], ["02-Design/page.html"])
         self.assertEqual(leak_check.scan(self.root, vals, frozenset({"User ID"})), [])
+
+    def test_owner_literal_view_s_case(self):
+        # Task 8b fix round 2: value "Kim Lee", owner literal "KimLee", page <td>Kim</td><td>Lee</td>. The value is not
+        # exempt: its canonical form "Kim Lee" differs from the literal's "KimLee", and value-level exemption is by
+        # canonical equality only. The whitespace-free comparison is exempt ("KimLee" is the literal's whitespace-free
+        # form), but view S shows "Kim Lee" across the two cells, so the gate still finds it there (fails closed).
+        # View J ("KimLee") does not hold "Kim Lee". So only view S produces this hit.
+        page = "<td>Kim</td><td>Lee</td>"
+        m = leak_check.ValueMatcher({"Kim Lee"}, owner_literals={"KimLee"})
+        self.assertEqual(m.values, ["Kim Lee"])
+        self.assertEqual(m.flats, [()])
+        self.assertEqual(leak_check.rendered_text(page), ("KimLee", "Kim Lee"))
+        self.assertEqual(m.hits(page, html=True), [0])
+        self.assertEqual(m.hits(page), [])
 
     def test_owner_literal_near_match_still_flagged(self):
         self.stepdoc(["Sign Out"], "Sign Out Now")
