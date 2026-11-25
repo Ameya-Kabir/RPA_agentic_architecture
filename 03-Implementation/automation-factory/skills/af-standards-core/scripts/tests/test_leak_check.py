@@ -675,38 +675,65 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(leak_check.value_forms("nu ll"), (("nu ll",), (), (), None))
 
     def test_no_match_lost_against_references(self):
-        # Task 8b fix rounds 1-2: seeded differential fuzz. Every match the frozen pre-8b matching
+        # Task 8b fix rounds 1-3: seeded differential fuzz. Every match the frozen pre-8b matching
         # (_reference_pre8b.py) or the frozen 8c91333 matching (_reference_8c91333.py) finds (both test-only) is still
-        # found, as plain text and as HTML, by the plain matcher and by the indexed matcher in its per-position mode
-        # (_FIND_BY_PREFIX=0): forced on small value sets, and with filler values (more than 2000 forms, more than
-        # 256 distinct prefixes) on every 20th case.
+        # found, as plain text and as HTML, by the plain matcher and by the indexed matcher in all three index modes:
+        # str.find per prefix (at most 256 prefixes), per position (_FIND_BY_PREFIX=0), both forced on small value
+        # sets, and naturally indexed with filler values (more than 2000 forms, more than 256 distinct prefixes) on
+        # every 20th case. Owner literals include stripped / whitespace-free copies of values (_fuzz8b).
         refs = [load_reference(n) for n in ("_reference_pre8b", "_reference_8c91333")]
         fuzz = load_reference("_fuzz8b")
         rnd = random.Random(8022)
         az = "abcdefghijklmnopqrstuvwxyz"
         filler = ["%s '&%s" % ("".join(rnd.choice(az) for _ in range(5)), "".join(rnd.choice(az) for _ in range(3)))
                   for _ in range(300)]
-        lost, natural = [], 0
+        lost, natural, modes = [], 0, set()
+        default = leak_check._FIND_BY_PREFIX
         for case, (vals, owners, text) in enumerate(fuzz.fuzz_cases(rnd, 2000)):
             olds = [ref.ValueMatcher(vals, owners) for ref in refs]
-            matchers = [leak_check.ValueMatcher(vals, owners)]
+            plain = leak_check.ValueMatcher(vals, owners)
             with mock.patch.object(leak_check, "_INDEX_MIN_FORMS", 0):
-                matchers.append(leak_check.ValueMatcher(vals, owners))
+                forced = leak_check.ValueMatcher(vals, owners)
+            if forced._idx is not None:  # None only when every value is an owner literal
+                self.assertLessEqual(max(len(e.idx) for e in forced._entries), default)
+            runs = [("plain", plain, default), ("str.find", forced, default), ("per-position", forced, 0)]
             if case % 20 == 0:
                 big = leak_check.ValueMatcher(vals | set(filler), owners)
                 self.assertIsNotNone(big._idx)
-                self.assertGreater(len(big._entries[0].idx), leak_check._FIND_BY_PREFIX)
-                matchers.append(big)
+                self.assertGreater(len(big._entries[0].idx), default)
+                runs.append(("natural", big, default))
                 natural += 1
             for html in (False, True):
                 want = set().union(*({o.values[k] for k in o.hits(text, html=html)} for o in olds))
-                for n, m in enumerate(matchers):
-                    with mock.patch.object(leak_check, "_FIND_BY_PREFIX", 0 if n == 1 else leak_check._FIND_BY_PREFIX):
+                for mode, m, by_prefix in runs:
+                    modes.add(mode)
+                    with mock.patch.object(leak_check, "_FIND_BY_PREFIX", by_prefix):
                         got = {m.values[k] for k in m.hits(text, html=html)}
                     if want - got:
-                        lost.append((case, html, n))
+                        lost.append((case, html, mode))
         self.assertEqual(natural, 100)
+        self.assertEqual(modes, {"plain", "str.find", "per-position", "natural"})
         self.assertEqual(lost, [])
+
+    def test_probe21_c8_whitespace_free_paths(self):
+        # Task 8b fix round 3 (probe21): 8c91333's whitespace-free form keeps a control character its canon did not
+        # remove ("Kim<U+0001>Lee"); the owner literal "KimLee" exempts only the fully stripped flat "KimLee". The
+        # value is found only through c_flat (value_forms) searched in no_space of view J's C pre-strip form
+        # (_Texts.c_pre): J is "Kim<U+0001> Lee", whose stripped forms hold "Kim Lee", not "KimLee".
+        for v, page in (("Kim" + chr(1) + "Lee", "<p>Kim" + chr(1) + " Le</p>e"),
+                        ("Kim" + chr(0x7F) + "Lee", "<td>Kim" + chr(0x7F) + " L</td>ee")):
+            with self.subTest(value=ascii(v)):
+                for ref in (load_reference("_reference_8c91333"),):
+                    self.assertEqual(ref.ValueMatcher({v}, {"KimLee"}).hits(page, html=True), [0])
+                m = leak_check.ValueMatcher({v}, {"KimLee"})
+                self.assertEqual(m.flats, [(v,)])  # the stripped flat "KimLee" is exempt; c_flat stays
+                self.assertEqual(m.hits(page, html=True), [0])
+                self.assertEqual(m.hits(page), [])
+                with mock.patch.object(leak_check, "_INDEX_MIN_FORMS", 0):
+                    self.assertEqual(leak_check.ValueMatcher({v}, {"KimLee"}).hits(page, html=True), [0])
+                self.write("02-Design/p.html", page)
+                self.assertEqual([f.path for f in leak_check.scan(self.root, {v}, frozenset({"KimLee"}))],
+                                 ["02-Design/p.html"])
 
     def test_probe18_escape_broken_by_mark(self):
         # Task 8b fix round 2 (probe18): an escape broken by an invisible mark is found in every file type

@@ -22,6 +22,10 @@ def fuzz_cases(rnd, n):
         vals = vals or {"Kim Lee"}
         owners = {rs(2, 5) for _ in range(rnd.randint(0, 2))} | (
             {rnd.choice(sorted(vals))} if rnd.random() < 0.2 else set())
+        if rnd.random() < 0.3:  # fix round 3: an owner literal that is a stripped and/or whitespace-free copy
+            v = rnd.choice(sorted(vals))
+            stripped = "".join(c for c in v if c not in FUZZ_INV)
+            owners.add(rnd.choice((stripped, "".join(v.split()), "".join(stripped.split()))))
         text = rs(0, 40)
         for _ in range(rnd.randint(0, 3)):
             v = rnd.choice(sorted(vals))

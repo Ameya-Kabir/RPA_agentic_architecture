@@ -89,7 +89,14 @@ PROBE8_CPS = (0x17B4, 0x17B5, 0x180B, 0x180C, 0x180D, 0x180F, 0x2065, 0xFFF0, 0x
 PROBE8_IGNORABLE = dict(
     [("ent_%04X" % cp, "<td>KimLee</td><button>Kim&#x%X;Lee</button>" % cp) for cp in PROBE8_CPS] +
     [("chr_%04X" % cp, "<td>KimLee</td><button>Kim%sLee</button>" % chr(cp)) for cp in PROBE8_CPS + (0x0085,)])
-PROBE8 = dict(PROBE8_DECODE, **PROBE8_IGNORABLE)
+# Task 8b fix round 3 (probe21): a control character between the pieces, the second piece split across a tag.
+# (The sanitizer has no owner literals, so its self-check finds these by the whitespace-free form "KimLee"; the
+# owner-literal side is tested in af-standards-core's test_probe21_c8_whitespace_free_paths.)
+PROBE8_CTRL_SPLIT = {
+    "ctrl01_split": "<td>Kim" + chr(1) + "Lee</td><label>Kim" + chr(1) + " Le</label><label>e</label>",
+    "ctrl7f_split": "<td>Kim" + chr(0x7F) + "Lee</td><label>Kim" + chr(0x7F) + " L</label><label>ee</label>",
+}
+PROBE8 = dict(PROBE8_DECODE, **PROBE8_IGNORABLE, **PROBE8_CTRL_SPLIT)
 PROBE8_NAMES = ("Kim", "Bed", "Dean", "Adam", "Ada", "Fab")
 # Kept pieces that only form a collected value across an emitted tag: only the final self-check sees it.
 FALLBACK = "<td>Kim&quot;&gt;Lee</td><label title='Kim'>Lee</label><input id='userBox' class='wide'>"
