@@ -5,6 +5,7 @@ import json
 import os
 import re
 import tempfile
+import unicodedata
 import urllib.parse
 
 ACTIONS = frozenset((
@@ -111,21 +112,37 @@ _HEX_RE = re.compile(r"[0-9a-fA-F]{8,}")
 
 
 _CANON_PASSES = 6
-# Invisible characters removed by canon (fix round 5): zero-width space / non-joiner / joiner, word joiner,
-# zero-width no-break space (BOM), soft hyphen.
-_INVISIBLE = {c: None for c in (0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0x00AD)}
+# Invisible characters removed by canon (Task 8b): every format character (unicodedata category "Cf": zero-width
+# space / joiners, word joiner, BOM, soft hyphen, bidi marks and embeddings/isolates, invisible operators, U+180E,
+# tag characters, ...) and these default-ignorable code points: combining grapheme joiner, Hangul fillers,
+# variation selectors.
+_IGNORABLE = frozenset(chr(c) for c in (0x034F, 0x115F, 0x1160, 0x3164, 0xFFA0, *range(0xFE00, 0xFE10),
+                                        *range(0xE0100, 0xE01F0)))
+
+
+def strip_invisible(s):
+    """`s` without format characters (category Cf) and the _IGNORABLE default-ignorable code points.
+
+    Only the distinct non-ASCII characters of `s` are classified, so ASCII text costs one isascii() call.
+    """
+    if s.isascii():
+        return s
+    drop = {ord(c): None for c in set(s)
+            if ord(c) > 127 and (c in _IGNORABLE or unicodedata.category(c) == "Cf")}
+    return s.translate(drop) if drop else s
 
 
 def canon(s):
     """One canonical form for comparing recorded values with written text (ruling 2026-11-22, fix round 2).
 
     urllib.parse.unquote_plus and html.unescape alternate until the string stops changing (at most 6 passes of
-    the pair; each pass also removes U+200B, U+200C, U+200D, U+2060, U+FEFF and U+00AD), then whitespace runs
-    collapse to one space and the result is stripped.
+    the pair; each pass also removes every format character, category Cf, and the default-ignorable code points
+    U+034F, U+115F, U+1160, U+3164, U+FFA0, U+FE00-U+FE0F and U+E0100-U+E01EF: strip_invisible), then whitespace
+    runs collapse to one space and the result is stripped.
     """
-    cur = (s if isinstance(s, str) else "").translate(_INVISIBLE)
+    cur = strip_invisible(s if isinstance(s, str) else "")
     for _ in range(_CANON_PASSES):
-        nxt = htmlmod.unescape(urllib.parse.unquote_plus(cur)).translate(_INVISIBLE)
+        nxt = strip_invisible(htmlmod.unescape(urllib.parse.unquote_plus(cur)))
         if nxt == cur:
             break
         cur = nxt

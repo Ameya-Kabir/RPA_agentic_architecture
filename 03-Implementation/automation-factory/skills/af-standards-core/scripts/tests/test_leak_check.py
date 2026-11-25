@@ -559,6 +559,65 @@ class ProjectTests(unittest.TestCase):
         self.assertIn(".xhtml", leak_check.TEXT_EXTS)
         self.assertIn(".mhtml", leak_check.TEXT_EXTS)
 
+    def test_mixed_boundary_join_caught(self):
+        # Task 8b (N1): a rendering that needs a space at one tag boundary and a join at another is in neither
+        # view J nor view S. View J with all whitespace removed is searched for canon(value) with all whitespace
+        # removed (at least MIN_LEN long), in addition to every other path.
+        cases = {"btn.html": ("<td>Kim Lee</td>", "<button>Kim<br>L<b></b>ee</button>"),
+                 "lbl.html": ("<td>Ann KimLee</td>", "<label>Ann</label><label>Kim<b></b>Lee</label>"),
+                 "opt.html": ("<td>Kim Lee</td>", "<select><option>Kim</option><option>L<b></b>ee</option></select>")}
+        for name, (raw, page) in cases.items():
+            with self.subTest(case=name):
+                vals = leak_check.collect_from_html(raw)
+                self.assertEqual(len(vals), 1)
+                j, sp = leak_check.rendered_text(page)
+                self.assertTrue(all(v not in j and v not in sp for v in vals))  # neither view holds it
+                self.assertEqual(leak_check.ValueMatcher(vals).hits(page, html=True), [0])
+                self.assertEqual(leak_check.ValueMatcher(vals).hits(page), [])  # not HTML: no rendered views
+                self.write(name, page)
+                self.assertEqual([f.path for f in leak_check.scan(self.root, vals)], [name])
+                os.remove(self.p(name))
+        # whitespace inside the value and the page is ignored in both directions
+        self.write("w.html", "<p>Kim\n L<b></b>e e</p>")
+        self.write("w.txt", "<p>Kim\n L<b></b>e e</p>")  # not HTML: no rendered views
+        self.assertEqual([f.path for f in leak_check.scan(self.root, {"KimLee"})], ["w.html"])
+        self.assertEqual([f.path for f in leak_check.scan(self.root, {"Ki m Lee"})], ["w.html"])
+        # a whitespace-free form shorter than MIN_LEN, or an ignored word, never matches by this path
+        self.write("s.html", "<p>abc</p><p>null</p><p>[text]</p>")
+        self.assertEqual(leak_check.scan(self.root, {"a b c", "nu ll", "[te xt]"}), [])
+        # the indexed matcher (many values) and both index search paths give the same answers
+        many = {"typed-%05d" % i for i in range(3000)} | {"Kim Lee", "Ann KimLee"}
+        big = leak_check.ValueMatcher(many)
+        self.assertIsNotNone(big._idx)
+        page = "<button>Kim<br>L<b></b>ee</button><p>typed-<i></i>0 0042</p><label>Ann</label><p>Kim<b></b>Lee</p>"
+        want = ["Ann KimLee", "Kim Lee", "typed-00042"]
+        self.assertEqual(sorted(big.values[k] for k in big.hits(page, html=True)), want)
+        with mock.patch.object(leak_check, "_FIND_BY_PREFIX", 0):
+            self.assertEqual(sorted(big.values[k] for k in big.hits(page, html=True)), want)
+        with mock.patch.object(leak_check, "_INDEX_MIN_FORMS", 10 ** 9):
+            plain = leak_check.ValueMatcher(many)
+        self.assertIsNone(plain._idx)
+        self.assertEqual(sorted(plain.values[k] for k in plain.hits(page, html=True)), want)
+
+    def test_invisible_format_chars_stripped(self):
+        # Task 8b (N2): every format character (Cf) and the listed default-ignorable code points are removed by
+        # canon, so a kept text with one between the pieces of a recorded value is found, in every file type.
+        cps = (0x200E, 0x200F, 0x2061, 0x2063, 0x180E, 0x034F, 0x202A, 0x2066)
+        vals = leak_check.collect_from_html("<td>KimLee</td>")
+        self.assertEqual(vals, {"KimLee"})
+        for cp in cps:
+            with self.subTest(cp="U+%04X" % cp):
+                self.write("p.html", "<button>Kim&#x%X;Lee</button>" % cp)
+                self.write("q.html", "<button>Kim%sLee</button>" % chr(cp))
+                self.write("r.json", json.dumps({"t": "Kim%sLee" % chr(cp)}, ensure_ascii=False))
+                self.write("s.md", "Kim%sLee" % chr(cp))
+                self.write("t.txt", "Kim%sLee" % urllib.parse.quote(chr(cp)))  # URL-encoded
+                self.assertEqual(sorted(f.path for f in leak_check.scan(self.root, vals)),
+                                 ["p.html", "q.html", "r.json", "s.md", "t.txt"])
+        m = leak_check.ValueMatcher(vals)
+        self.assertEqual(m.hits("<button>Kim&lrm;Lee&rlm;</button>"), [0])
+        self.assertEqual(m.hits("<button>Kim&lrm;Lee</button>", html=True), [0])
+
     def test_rendered_text(self):
         # fix round 5: two views (J joined, S spaced); comments, script and style add nothing; </br> is a tag
         r = leak_check.rendered_text
@@ -716,6 +775,35 @@ class OwnerLiteralTests(unittest.TestCase):
         self.assertEqual(leak_check.scan(self.root, self.vals(), frozenset({"Sign Out"})), [])
         code, out = self.cli()
         self.assertEqual(code, 0, out)
+
+    def test_owner_literal_whitespace_free_exemption(self):
+        # Task 8b: the whitespace-free comparison honours owner literals in the same whitespace-free form. A value
+        # whose canon without whitespace equals an owner literal's canon without whitespace is not matched by that
+        # comparison; every other path (raw, search forms, canon, views J and S) is unchanged.
+        page = "<label>User</label> <label>I<b></b>D</label>"  # J "User ID", S "User I D": only whitespace-free
+        self.assertEqual(leak_check.ValueMatcher({"UserID"}).hits(page, html=True), [0])
+        for lit in ("User ID", "UserID", "User  I D", "User+ID", "User&nbsp;ID"):
+            with self.subTest(owner_literal=lit):
+                m = leak_check.ValueMatcher({"UserID"}, owner_literals={lit})
+                if leak_check.afcore.canon(lit) == "UserID":  # equal in canonical form: exempt everywhere (unchanged)
+                    self.assertEqual(m.values, [])
+                    continue
+                self.assertEqual(m.values, ["UserID"])
+                self.assertEqual(m.hits(page, html=True), [])        # whitespace-free path: exempt
+                self.assertEqual(m.hits("<p>UserID</p>", html=True), [0])  # raw / canon paths: not narrowed
+                self.assertEqual(m.hits("<p>User<b></b>ID</p>", html=True), [0])  # view J: not narrowed
+        # the other direction: value with whitespace, owner literal without
+        m = leak_check.ValueMatcher({"User ID"}, owner_literals={"UserID"})
+        self.assertEqual(m.hits("<label>User</label><label>I</label> <label>D</label>", html=True), [])
+        self.assertEqual(m.hits("<td>User ID</td>", html=True), [0])
+        # a different owner literal exempts nothing
+        m = leak_check.ValueMatcher({"UserID"}, owner_literals={"User Name"})
+        self.assertEqual(m.hits(page, html=True), [0])
+        # through scan, with the literal from a valid step document
+        self.write("02-Design/page.html", page)
+        vals = {"UserID"}
+        self.assertEqual([f.path for f in leak_check.scan(self.root, vals)], ["02-Design/page.html"])
+        self.assertEqual(leak_check.scan(self.root, vals, frozenset({"User ID"})), [])
 
     def test_owner_literal_near_match_still_flagged(self):
         self.stepdoc(["Sign Out"], "Sign Out Now")

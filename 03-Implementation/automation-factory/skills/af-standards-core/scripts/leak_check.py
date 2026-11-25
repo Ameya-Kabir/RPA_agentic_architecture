@@ -20,12 +20,14 @@ Values shorter than 4 chars and true/false/null/none (and sanitize_html's marker
 text file of the project (outside raw/target/.git/node_modules/.venv/__pycache__) is searched for each value, raw or
 JSON/HTML/XML/URL-escaped, and in canonical form (afcore.canon) in canon(file text) (ValueMatcher); for
 .html/.htm/.xhtml/.mhtml also in both rendered views (rendered_text: text joined across every tag, and spaced at
-every tag). Files are decoded by BOM (read_text).
+every tag), and canon(value) with all whitespace removed (at least 4 chars) in the joined view with all whitespace
+removed (a rendering that needs a space at one tag and a join at another). Files are decoded by BOM (read_text).
 Findings name the file and `recorded value #k (length n)`; the value itself is never printed.
 LK0 unreadable input, LK1 leak, LK2 nothing to check against (warn by default, error with --raw), LK3 step
 document invalid so its owner literals were ignored (warn).
 Owner literals (spec 7.4) from a valid <root>/02-Design/step-document.json are exempt: a value equal to one,
-exactly or in canonical form (canon(value) == canon(literal)); nothing else.
+exactly or in canonical form (canon(value) == canon(literal)); in the whitespace-free comparison also a value equal
+to one with all whitespace removed from both canonical forms; nothing else.
 """
 import argparse
 import codecs
@@ -561,6 +563,11 @@ def _find(idx, text):
     return found
 
 
+def no_space(s):
+    """`s` with all whitespace removed (the whitespace-free form of the rendered-text comparison, Task 8b)."""
+    return "".join(s.split())
+
+
 class ValueMatcher:
     """The gate's matching, defined once (scan, sanitize_html's and journey_to_stepdoc's self-checks use it).
 
@@ -568,6 +575,9 @@ class ValueMatcher:
     (afcore.canon, at least MIN_LEN chars, not an ignored word) occurs in canon(text). A value equal to a valid
     owner literal, exactly or in canonical form (canon(value) == canon(literal)), is exempt. `values` lists the
     checked values in report order (sorted); hits(text) returns their indices.
+    For HTML (hits(..., html=True)) the rendered views are matched too, and the whitespace-free form
+    no_space(canon(value)) (at least MIN_LEN chars, not an ignored word) is searched in no_space(view J); in that
+    comparison a value whose whitespace-free form equals an owner literal's no_space(canon(literal)) is exempt too.
     """
 
     def __init__(self, values, owner_literals=frozenset()):
@@ -577,10 +587,15 @@ class ValueMatcher:
         self.forms = [search_forms(v) for v in self.values]
         canons = [afcore.canon(v) for v in self.values]
         self.canons = [c if len(c) >= MIN_LEN and c.lower() not in _IGNORED else None for c in canons]
+        owned_flat = frozenset(no_space(c) for c in owned_canon)
+        flats = [no_space(c) for c in canons]
+        self.flats = [f if len(f) >= MIN_LEN and f.lower() not in _IGNORED and f not in owned_flat else None
+                      for f in flats]
         self._idx = None
         if sum(len(fs) for fs in self.forms) > _INDEX_MIN_FORMS:
             self._idx = (_index((f, k) for k, fs in enumerate(self.forms) for f in fs),
-                         _index((c, k) for k, c in enumerate(self.canons) if c is not None))
+                         _index((c, k) for k, c in enumerate(self.canons) if c is not None),
+                         _index((f, k) for k, f in enumerate(self.flats) if f is not None))
 
     def _hits(self, text, ctext):
         if self._idx is not None:
@@ -588,13 +603,20 @@ class ValueMatcher:
         return {k for k, (fs, cv) in enumerate(zip(self.forms, self.canons))
                 if any(f in text for f in fs) or (cv is not None and cv in ctext)}
 
+    def _flat_hits(self, flat):
+        if self._idx is not None:
+            return _find(self._idx[2], flat)
+        return {k for k, f in enumerate(self.flats) if f is not None and f in flat}
+
     def hits(self, text, html=False):
         """Sorted indices (into self.values) of the values found in `text`. With html=True both rendered views
-        (rendered_text: J joined across every tag, S spaced at every tag) are matched by the same rules too."""
+        (rendered_text: J joined across every tag, S spaced at every tag) are matched by the same rules too, and
+        each value's whitespace-free form (self.flats) is searched in view J with all whitespace removed: a
+        rendering that needs a space at one tag boundary and a join at another is in neither view."""
         found = self._hits(text, afcore.canon(text))
         if html:
-            for view in rendered_text(text):
-                found |= self._hits(view, view)
+            j, sp = rendered_text(text)
+            found |= self._hits(j, j) | self._hits(sp, sp) | self._flat_hits(no_space(j))
         return sorted(found)
 
 

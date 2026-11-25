@@ -57,6 +57,19 @@ PROBE6 = {
     "zero_width": "<td>Kim Lee</td><label>Kim&#8203; Lee</label>",
     "soft_hyphen": "<td>KimLee</td><button>Kim&shy;Lee</button>",
 }
+# Task 8b (N1): a rendering that needs a space at one tag boundary and a join at another (neither view J nor S).
+PROBE7_MIXED = {
+    "mixed_btn": "<td>Kim Lee</td><button>Kim<br>L<b></b>ee</button>",
+    "mixed_lbl2": "<td>Ann KimLee</td><label>Ann</label><label>Kim<b></b>Lee</label>",
+    "mixed_opt": "<td>Kim Lee</td><select><option>Kim</option><option>L<b></b>ee</option></select>",
+}
+# Task 8b (N2): a format character (or U+034F) between the pieces, as an entity and as the raw character.
+FORMAT_CPS = (0x200E, 0x200F, 0x2061, 0x2063, 0x180E, 0x034F, 0x202A, 0x2066)
+PROBE7_FORMAT = dict(
+    [("ent_%04X" % cp, "<td>KimLee</td><button>Kim&#x%X;Lee</button>" % cp) for cp in FORMAT_CPS] +
+    [("chr_%04X" % cp, "<td>KimLee</td><button>Kim%sLee</button>" % chr(cp)) for cp in FORMAT_CPS] +
+    [("lrm", "<td>KimLee</td><button>Kim&lrm;Lee</button>"), ("rlm", "<td>KimLee</td><button>Kim&rlm;Lee</button>")])
+PROBE7 = dict(PROBE7_MIXED, **PROBE7_FORMAT)
 # Kept pieces that only form a collected value across an emitted tag: only the final self-check sees it.
 FALLBACK = "<td>Kim&quot;&gt;Lee</td><label title='Kim'>Lee</label><input id='userBox' class='wide'>"
 UNSANITIZABLE = "<td>label&gt;</td><label>Name</label>"
@@ -279,6 +292,27 @@ class AttributeTests(unittest.TestCase):
                 self.assertNotIn("KimLee", j)
                 self.assertNotIn("Kim Lee", sp)
 
+    def test_mixed_boundary_join_caught(self):
+        # Task 8b (N1): the self-check's whitespace-free comparison sees "Kim Lee" in "Kim<br>L<b></b>ee"
+        for name, html in PROBE7_MIXED.items():
+            with self.subTest(probe=name):
+                out, counts = sh.sanitize_html(html)
+                self.assertEqual(counts["fallback_strict"], 1)
+                self.assertNotIn("Kim", out)
+                m = leak_check.ValueMatcher(leak_check.collect_from_html(html))
+                self.assertEqual(m.hits(out, html=True), [])
+                self.assertNotIn("KimLee", "".join(leak_check.rendered_text(out)[0].split()))
+
+    def test_invisible_format_chars_stripped(self):
+        # Task 8b (N2): canon removes every format character, so the self-check sees "KimLee" in the kept button
+        for name, html in PROBE7_FORMAT.items():
+            with self.subTest(probe=name):
+                out, counts = sh.sanitize_html(html)
+                self.assertGreater(counts["fallback_strict"] + counts["parity_dropped"], 0)
+                self.assertNotIn("Kim", out)
+                m = leak_check.ValueMatcher(leak_check.collect_from_html(html))
+                self.assertEqual(m.hits(out, html=True), [])
+
     def test_self_check_error_when_strict_still_hits(self):
         with self.assertRaises(sh.SanitizeError) as cm:
             sh.sanitize_html(UNSANITIZABLE)
@@ -405,7 +439,7 @@ class LeakParityTests(unittest.TestCase):
 
     def test_probe4_and_fallback_pass_leak_check(self):
         # fix round 3: joins, class whole value and the strict fallback, end to end through the gate
-        cases = dict(PROBE4, fallback=FALLBACK, **PROBE5, **PROBE6)
+        cases = dict(PROBE4, fallback=FALLBACK, **PROBE5, **PROBE6, **PROBE7)
         for name, html in cases.items():
             with self.subTest(probe=name):
                 values = self.place(name + ".html", html)

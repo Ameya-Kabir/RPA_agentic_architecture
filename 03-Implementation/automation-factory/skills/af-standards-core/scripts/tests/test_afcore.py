@@ -3,7 +3,9 @@ import io
 import os
 import sys
 import tempfile
+import unicodedata
 import unittest
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -192,6 +194,34 @@ class AfcoreTests(unittest.TestCase):
         for _ in range(8):
             deep = deep.replace("%", "%25").replace(" ", "%20")
         self.assertNotEqual(c(deep), "Kim Lee")
+
+    def test_invisible_format_chars_stripped(self):
+        # Task 8b (N2): canon removes every format character (category Cf) and the default-ignorable code points
+        # U+034F, U+115F, U+1160, U+3164, U+FFA0, U+FE00-U+FE0F and U+E0100-U+E01EF, raw, as entities and
+        # URL-encoded. Code points are built with chr() so the source holds no invisible character.
+        c = afcore.canon
+        probe = (0x200E, 0x200F, 0x2061, 0x2063, 0x180E, 0x034F, 0x202A, 0x2066)
+        extra = (0x115F, 0x1160, 0x3164, 0xFFA0, 0xFE00, 0xFE0F, 0xE0100, 0xE01EF, 0x061C, 0xFFF9, 0xE0001, 0x1D173)
+        for cp in probe + extra:
+            with self.subTest(cp="U+%04X" % cp):
+                self.assertEqual(c("Kim" + chr(cp) + "Lee"), "KimLee")
+                self.assertEqual(c("Kim&#x%X;Lee" % cp), "KimLee")
+                self.assertEqual(c("Kim&#%d;Lee" % cp), "KimLee")
+                self.assertEqual(c(urllib.parse.quote("Kim" + chr(cp) + "Lee")), "KimLee")
+                self.assertEqual(c("Kim " + chr(cp) + " Lee"), "Kim Lee")
+        self.assertEqual(c("Kim&lrm;Lee&rlm;"), "KimLee")
+        # every Cf character of this Python's Unicode database, and every listed default-ignorable code point
+        cf = [chr(i) for i in range(0x110000) if unicodedata.category(chr(i)) == "Cf"]
+        ign = [chr(i) for i in (0x034F, 0x115F, 0x1160, 0x3164, 0xFFA0)] + \
+            [chr(i) for i in range(0xFE00, 0xFE10)] + [chr(i) for i in range(0xE0100, 0xE01F0)]
+        self.assertGreater(len(cf), 150)
+        self.assertEqual(c("Kim" + "".join(cf) + "Lee"), "KimLee")
+        self.assertEqual(c("Kim" + "".join(ign) + "Lee"), "KimLee")
+        self.assertEqual([ch for ch in cf + ign if c("a" + ch + "b") != "ab"], [])
+        # visible characters stay: accented letters, other combining marks, symbols
+        for s in ("Jos" + chr(0xE9), "Jose" + chr(0x301), chr(0x41F) + chr(0x435) + chr(0x442) + chr(0x440),
+                  chr(0x4E2D) + chr(0x6587), "a" + chr(0x2192) + "b"):
+            self.assertEqual(c(s), s)
 
     def test_aria_token_allowlist_other_aria_is_text(self):
         # ruling 2026-11-22 (fix round 1): a closed allowlist of token ARIA attributes; any other aria-* is text
