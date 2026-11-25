@@ -244,6 +244,28 @@ Automation_Architecture/
 - [ ] **Step 1: Failing tests:** `test_text_in_td_replaced`; `test_label_text_kept`; `test_text_with_digits_replaced_even_in_label`; `test_value_attr_cleared`; `test_script_body_and_comments_dropped`; `test_href_query_dropped`; `test_inventory_finds_inputs_and_frames`; `test_check_locators_flags_missing`; `test_sanitized_html_passes_leak_check` (raw fixture in `raw/`, sanitized copy in `sanitized/` → `leak_check.scan` finds nothing).
 - [ ] **Step 2–4:** FAIL → implement (`html.parser`) → PASS. **Step 5: Commit** `feat(intake): html sanitizer and locator inventory`.
 
+### Task 8b: Close the two remaining gate gaps (added 2026-11-25, breaker ruling after Task 8's fifth fix round)
+
+**Files:**
+- Modify: `P/skills/af-standards-core/scripts/{afcore.py,leak_check.py}` and their tests; `P/skills/af-intake/scripts/tests/{test_sanitize_html.py,test_html_inventory.py}` (regression tests only).
+
+**Interfaces:**
+- Consumes: `afcore.canon`, `leak_check.ValueMatcher`, `leak_check.rendered_text` (returns views J, S).
+- Produces:
+  - `afcore.canon` additionally removes every character with `unicodedata.category(c) == "Cf"` and the default-ignorable code points U+034F, U+115F, U+1160, U+3164, U+FFA0, U+FE00–U+FE0F, U+E0100–U+E01EF.
+  - `ValueMatcher.hits(..., html=True)` adds a whitespace-free comparison: view J with all whitespace removed is searched for `canon(v)` with all whitespace removed, whenever that string is at least `MIN_LEN` long, with the owner-literal exemption applied in the same whitespace-free form. This is in addition to the existing raw, canon, J and S matching. It is never a replacement.
+
+- [ ] **Step 1: Failing tests** (synthetic, from the reviewer's probes `probe11.py` and `probe12.py`):
+  - `test_mixed_boundary_join_caught`:
+    - `<td>Kim Lee</td>` with `<button>Kim<br>L<b></b>ee</button>`
+    - `<td>Ann KimLee</td>` with `<label>Ann</label><label>Kim<b></b>Lee</label>`
+    - the `<select><option>Kim</option><option>L<b></b>ee</option>` case
+    - Each case is asserted on the gate, the sanitizer and inventory stdout.
+  - `test_invisible_format_chars_stripped`: LRM, RLM, U+2061, U+2063, U+180E, U+034F, U+202A and U+2066 between `Kim` and `Lee`, asserted on canon, the gate, the sanitizer and inventory stdout.
+  - `test_owner_literal_whitespace_free_exemption`.
+- [ ] **Step 2–4:** Run the tests and see them FAIL, implement, then run them again and see them PASS. All three intake fixtures must keep `fallback_strict=0`; report it if any changes. The counts-only real-data journey smoke must still give no J4, validate exit 0 and leak exit 0.
+- [ ] **Step 5: Commit** `fix(core): whitespace-free rendered match; strip all format characters`.
+
 ### Task 9: `render_stepdoc.py`
 
 **Files:**
