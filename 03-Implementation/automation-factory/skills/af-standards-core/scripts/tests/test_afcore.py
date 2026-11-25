@@ -218,10 +218,55 @@ class AfcoreTests(unittest.TestCase):
         self.assertEqual(c("Kim" + "".join(cf) + "Lee"), "KimLee")
         self.assertEqual(c("Kim" + "".join(ign) + "Lee"), "KimLee")
         self.assertEqual([ch for ch in cf + ign if c("a" + ch + "b") != "ab"], [])
+        # fix round 1: the complete Default_Ignorable_Code_Point set (17 ranges, the whole U+E0000-U+E0FFF block),
+        # and every control character that is not whitespace; whitespace controls collapse as whitespace
+        di = [(0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5),
+              (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164),
+              (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3),
+              (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF)]
+        self.assertEqual([hex(i) for a, b in di for i in range(a, b + 1) if c("a" + chr(i) + "b") != "ab"], [])
+        cc = [chr(i) for i in range(0x110000) if unicodedata.category(chr(i)) == "Cc"]
+        self.assertEqual(len(cc), 65)
+        self.assertEqual([hex(ord(ch)) for ch in cc if not ch.isspace() and c("a" + ch + "b") != "ab"], [])
+        self.assertEqual([hex(ord(ch)) for ch in cc if ch.isspace() and c("a" + ch + "b") != "a b"], [])
+        for cp in (0x17B4, 0x180B, 0x2065, 0xFFF0, 0xE0000, 0xE0080, 0xE01F0, 0x0001, 0x007F, 0x009F):
+            self.assertEqual(c("Kim&#x%X;Lee" % cp) if cp > 0x9F else c("Kim%sLee" % chr(cp)), "KimLee")
+        self.assertEqual(c("Kim%F3%A0%80%A0Lee"), "KimLee")
+        self.assertEqual(c("Kim&amp;#x200C;Lee"), "KimLee")
+        self.assertEqual(c("Kim&#xE0041;Lee"), "KimLee")
+        self.assertEqual(c("Kim%26%23x2066%3BLee"), "KimLee")
+        self.assertEqual(c("Kim&#8206;&#8207;Lee"), "KimLee")
+        self.assertEqual(c("Kim &#x200F; Lee"), "Kim Lee")
         # visible characters stay: accented letters, other combining marks, symbols
         for s in ("Jos" + chr(0xE9), "Jose" + chr(0x301), chr(0x41F) + chr(0x435) + chr(0x442) + chr(0x440),
                   chr(0x4E2D) + chr(0x6587), "a" + chr(0x2192) + "b"):
             self.assertEqual(c(s), s)
+
+    def test_canon_variants(self):
+        # Task 8b fix round 1: variant A = the pre-8b loop (six characters removed inside it) + full strip after;
+        # variant B = the loop with nothing removed + full strip after. Duplicates collapse; never empty.
+        v, p = afcore.canon_variants, afcore.canon_pairs
+        lrm, zwsp, fffd = chr(0x200E), chr(0x200B), chr(0xFFFD)
+        self.assertEqual(v("Kim Lee"), ("Kim Lee",))
+        self.assertEqual(v(""), ("",))
+        self.assertEqual(v(None), ("",))
+        # the full strip is never inside the loop: '%' + removed mark + hex letters stays as written
+        self.assertEqual(v("%&lrm;BedSmith"), ("%BedSmith",))
+        self.assertEqual(v("%" + lrm + "41"), ("%41",))
+        self.assertEqual(p("%&lrm;BedSmith"), (("%" + lrm + "BedSmith", "%BedSmith"),))
+        # one of the original six inside the loop joins '%Be' (variant A decodes it away); variant B keeps it
+        self.assertEqual(v("%&#8203;BedSmith"), (fffd + "dSmith", "%BedSmith"))
+        self.assertEqual(p("%&shy;BedSmith")[1], ("%" + chr(0xAD) + "BedSmith", "%BedSmith"))
+        self.assertEqual(p("Kim%E2%80%8BLee"), (("KimLee", "KimLee"), ("Kim" + zwsp + "Lee", "KimLee")))
+        self.assertEqual(v("Kim%E2%80%8BLee"), ("KimLee",))
+        # pre-strip form: the length MIN_LEN tests use
+        self.assertEqual(p("Kim" + lrm), (("Kim" + lrm, "Kim"),))
+        # canon is variant A
+        for s in ("%&#8203;BedSmith", "Kim&lrm;Lee", "Tom &amp;amp; Co", "a" + chr(1) + "b"):
+            self.assertEqual(afcore.canon(s), v(s)[0])
+        self.assertTrue(afcore.is_invisible(chr(0xE0FFF)))
+        self.assertFalse(afcore.is_invisible("\t"))
+        self.assertFalse(afcore.is_invisible(chr(0x2800)))
 
     def test_aria_token_allowlist_other_aria_is_text(self):
         # ruling 2026-11-22 (fix round 1): a closed allowlist of token ARIA attributes; any other aria-* is text

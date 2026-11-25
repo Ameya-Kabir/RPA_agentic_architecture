@@ -1,4 +1,5 @@
 """Shared helpers of the automation-factory plugin (stdlib only)."""
+import bisect
 import collections
 import html as htmlmod
 import json
@@ -112,41 +113,107 @@ _HEX_RE = re.compile(r"[0-9a-fA-F]{8,}")
 
 
 _CANON_PASSES = 6
-# Invisible characters removed by canon (Task 8b): every format character (unicodedata category "Cf": zero-width
-# space / joiners, word joiner, BOM, soft hyphen, bidi marks and embeddings/isolates, invisible operators, U+180E,
-# tag characters, ...) and these default-ignorable code points: combining grapheme joiner, Hangul fillers,
-# variation selectors.
-_IGNORABLE = frozenset(chr(c) for c in (0x034F, 0x115F, 0x1160, 0x3164, 0xFFA0, *range(0xFE00, 0xFE10),
-                                        *range(0xE0100, 0xE01F0)))
+# Removed INSIDE the decode loop of canon variant A, exactly as before Task 8b: zero-width space / non-joiner /
+# joiner, word joiner, zero-width no-break space (BOM), soft hyphen.
+_INVISIBLE = {c: None for c in (0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0x00AD)}
+# Unicode Default_Ignorable_Code_Point (DerivedCoreProperties.txt), all 17 ranges, including the whole
+# U+E0000-U+E0FFF block (assigned or not).
+DEFAULT_IGNORABLE = ((0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5),
+                     (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164),
+                     (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3),
+                     (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
+_DI_STARTS = tuple(a for a, _ in DEFAULT_IGNORABLE)
+# ASCII control characters that are not whitespace (str.isspace): removed by the full strip.
+_ASCII_CTRL_RE = re.compile("[%s]" % re.escape("".join(
+    chr(i) for i in range(128) if unicodedata.category(chr(i)) == "Cc" and not chr(i).isspace())))
+
+
+def is_invisible(c):
+    """True for a character the full strip removes: a Default_Ignorable_Code_Point, any other format character
+    (category Cf), or a control character (Cc) that is not whitespace. Whitespace controls (tab, LF, VT, FF, CR,
+    U+001C-U+001F, U+0085) are not removed; canon collapses them as whitespace."""
+    o = ord(c)
+    i = bisect.bisect_right(_DI_STARTS, o) - 1
+    if i >= 0 and o <= DEFAULT_IGNORABLE[i][1]:
+        return True
+    cat = unicodedata.category(c)
+    return cat == "Cf" or (cat == "Cc" and not c.isspace())
 
 
 def strip_invisible(s):
-    """`s` without format characters (category Cf) and the _IGNORABLE default-ignorable code points.
+    """`s` without the characters is_invisible() names (the full strip, Task 8b).
 
-    Only the distinct non-ASCII characters of `s` are classified, so ASCII text costs one isascii() call.
+    ASCII text costs one isascii() call and one regex search; otherwise only the distinct characters outside
+    printable ASCII are classified.
     """
     if s.isascii():
-        return s
-    drop = {ord(c): None for c in set(s)
-            if ord(c) > 127 and (c in _IGNORABLE or unicodedata.category(c) == "Cf")}
+        return _ASCII_CTRL_RE.sub("", s)
+    drop = {ord(c): None for c in set(s) if not (" " <= c <= "~") and is_invisible(c)}
     return s.translate(drop) if drop else s
 
 
-def canon(s):
-    """One canonical form for comparing recorded values with written text (ruling 2026-11-22, fix round 2).
-
-    urllib.parse.unquote_plus and html.unescape alternate until the string stops changing (at most 6 passes of
-    the pair; each pass also removes every format character, category Cf, and the default-ignorable code points
-    U+034F, U+115F, U+1160, U+3164, U+FFA0, U+FE00-U+FE0F and U+E0100-U+E01EF: strip_invisible), then whitespace
-    runs collapse to one space and the result is stripped.
-    """
-    cur = strip_invisible(s if isinstance(s, str) else "")
+def _decode(s, table):
+    """unquote_plus and html.unescape alternated until stable (at most _CANON_PASSES), with `table` removed from
+    the input and after every pass (None: nothing removed). Returns (decoded, whether `table` removed anything)."""
+    cur = s
+    removed = False
+    if table is not None:
+        cur = s.translate(table)
+        removed = len(cur) != len(s)
     for _ in range(_CANON_PASSES):
-        nxt = strip_invisible(htmlmod.unescape(urllib.parse.unquote_plus(cur)))
+        nxt = htmlmod.unescape(urllib.parse.unquote_plus(cur))
+        if table is not None:
+            stripped = nxt.translate(table)
+            removed = removed or len(stripped) != len(nxt)
+            nxt = stripped
         if nxt == cur:
             break
         cur = nxt
-    return " ".join(cur.split())
+    return cur, removed
+
+
+def canon_pairs(s):
+    """((pre, variant), ...) for canon variants A and B of `s`, duplicates collapsed, A first, never empty.
+
+    Variant A: the decode loop as before Task 8b (U+200B, U+200C, U+200D, U+2060, U+FEFF and U+00AD removed inside
+    the loop), then the full strip (strip_invisible) once after it, then whitespace collapsed and stripped.
+    Variant B: the decode loop with nothing removed inside it, then the full strip, then whitespace collapsed.
+    `pre` is the same string without the full strip (whitespace collapsed): its length is the one MIN_LEN tests
+    use, so stripping never makes a value too short to be matched. A's `pre` is canon as it was before Task 8b.
+    The full strip is never applied inside the loop: removing a mark there could join a `%` to the hex letters
+    after it and decode the start of a value away.
+    """
+    s = s if isinstance(s, str) else ""
+    a, removed = _decode(s, _INVISIBLE)
+    out = [(" ".join(a.split()), " ".join(strip_invisible(a).split()))]
+    if removed:  # without any of the six characters both loops are the same
+        b, _ = _decode(s, None)
+        pair = (" ".join(b.split()), " ".join(strip_invisible(b).split()))
+        if pair != out[0]:
+            out.append(pair)
+    return tuple(out)
+
+
+def canon_variants(s):
+    """The canon variants of `s` (canon_pairs without the pre-strip forms): A first, duplicates collapsed, never
+    empty. A recorded value is found in a text when any of its variants occurs in any of the text's."""
+    out = []
+    for _, v in canon_pairs(s):
+        if v not in out:
+            out.append(v)
+    return tuple(out)
+
+
+def canon(s):
+    """One canonical form for comparing recorded values with written text: canon variant A (canon_pairs).
+
+    urllib.parse.unquote_plus and html.unescape alternate until the string stops changing (at most 6 passes of
+    the pair; each pass also removes U+200B, U+200C, U+200D, U+2060, U+FEFF and U+00AD), then the full strip
+    (strip_invisible: every Default_Ignorable_Code_Point, other format characters and non-whitespace controls)
+    is applied once, then whitespace runs collapse to one space and the result is stripped. Matching uses every
+    variant (canon_variants); this is the single string for callers that need one.
+    """
+    return canon_pairs(s)[0][1]
 
 
 def is_dynamic_id(value):

@@ -18,16 +18,17 @@ Collects recorded values (spec section 12) from raw inputs (default <root>/01-Re
   href/src URL values (query/fragment values, dynamic path segments); dynamic id / name / class / data-* tokens.
 Values shorter than 4 chars and true/false/null/none (and sanitize_html's marker [text]) are ignored. Then every
 text file of the project (outside raw/target/.git/node_modules/.venv/__pycache__) is searched for each value, raw or
-JSON/HTML/XML/URL-escaped, and in canonical form (afcore.canon) in canon(file text) (ValueMatcher); for
-.html/.htm/.xhtml/.mhtml also in both rendered views (rendered_text: text joined across every tag, and spaced at
-every tag), and canon(value) with all whitespace removed (at least 4 chars) in the joined view with all whitespace
-removed (a rendering that needs a space at one tag and a join at another). Files are decoded by BOM (read_text).
+JSON/HTML/XML/URL-escaped, and in canonical form (any afcore.canon_variants of the value in any of the file
+text's; ValueMatcher); for .html/.htm/.xhtml/.mhtml also in both rendered views (text joined across every tag, and
+spaced at every tag), and each value's canon variant with all whitespace removed in the joined view's with all
+whitespace removed (a rendering that needs a space at one tag and a join at another). Lengths are tested before
+invisible characters are stripped. Files are decoded by BOM (read_text).
 Findings name the file and `recorded value #k (length n)`; the value itself is never printed.
 LK0 unreadable input, LK1 leak, LK2 nothing to check against (warn by default, error with --raw), LK3 step
 document invalid so its owner literals were ignored (warn).
 Owner literals (spec 7.4) from a valid <root>/02-Design/step-document.json are exempt: a value equal to one,
-exactly or in canonical form (canon(value) == canon(literal)); in the whitespace-free comparison also a value equal
-to one with all whitespace removed from both canonical forms; nothing else.
+exactly or in canonical form as before Task 8b (canon variant A without the full strip); in the whitespace-free
+comparison also a value equal to one with all whitespace removed from both canonical forms; nothing else.
 """
 import argparse
 import codecs
@@ -386,14 +387,20 @@ class _RenderParser(PageParser):
             self.parts.append(data)
 
 
-def rendered_text(html):
-    """(view J, view S) of `html`, each through afcore.canon: J joins the text across every tag with no
-    separator, S puts one space at every tag boundary. Comments, script and style contribute nothing."""
+def rendered_raw(html):
+    """(view J, view S) of `html` before canonicalization: J joins the text across every tag with no separator,
+    S puts one space at every tag boundary. Comments, script and style contribute nothing."""
     p = _RenderParser()
     p.feed(html or "")
     p.close()
-    return (afcore.canon("".join(x for x in p.parts if x is not None)),
-            afcore.canon("".join(" " if x is None else x for x in p.parts)))
+    return ("".join(x for x in p.parts if x is not None), "".join(" " if x is None else x for x in p.parts))
+
+
+def rendered_text(html):
+    """(view J, view S) of `html` (rendered_raw), each through afcore.canon. ValueMatcher matches every canon
+    variant of both views (afcore.canon_variants)."""
+    j, sp = rendered_raw(html)
+    return afcore.canon(j), afcore.canon(sp)
 
 
 # ---------------------------------------------------------------- collectors
@@ -568,55 +575,95 @@ def no_space(s):
     return "".join(s.split())
 
 
+def _eligible(pre):
+    return len(pre) >= MIN_LEN and pre.lower() not in _IGNORED
+
+
+def value_forms(value):
+    """(variants, bare, flats): the canonical forms a recorded value is matched by (Task 8b fix round 1).
+
+    For each pair of afcore.canon_pairs(value) whose pre-strip form is at least MIN_LEN long and not an ignored
+    word (the length before the full strip counts, so stripping never drops a value): the variant goes to
+    `variants`, or, when stripping leaves nothing, the pre-strip form goes to `bare` (matched against the text's
+    pre-strip forms, as before Task 8b). `flats`: no_space(variant) for each pair whose no_space(pre) passes the
+    same test, when not empty.
+    """
+    variants, bare, flats = [], [], []
+    for pre, post in afcore.canon_pairs(value):
+        if _eligible(pre):
+            (variants if post else bare).append(post or pre)
+        f = no_space(post)
+        if f and _eligible(no_space(pre)):
+            flats.append(f)
+    return tuple(dict.fromkeys(variants)), tuple(dict.fromkeys(bare)), tuple(dict.fromkeys(flats))
+
+
+class _Texts:
+    """The forms of one text a ValueMatcher compares against: `posts` (its canon variants) and `pres` (their
+    pre-strip forms)."""
+
+    def __init__(self, pairs):
+        self.pres = tuple(dict.fromkeys(p for p, _ in pairs))
+        self.posts = tuple(dict.fromkeys(v for _, v in pairs))
+
+
 class ValueMatcher:
     """The gate's matching, defined once (scan, sanitize_html's and journey_to_stepdoc's self-checks use it).
 
-    A value is found in a text when any of its search_forms occurs in the text, or its canonical form
-    (afcore.canon, at least MIN_LEN chars, not an ignored word) occurs in canon(text). A value equal to a valid
-    owner literal, exactly or in canonical form (canon(value) == canon(literal)), is exempt. `values` lists the
-    checked values in report order (sorted); hits(text) returns their indices.
-    For HTML (hits(..., html=True)) the rendered views are matched too, and the whitespace-free form
-    no_space(canon(value)) (at least MIN_LEN chars, not an ignored word) is searched in no_space(view J); in that
-    comparison a value whose whitespace-free form equals an owner literal's no_space(canon(literal)) is exempt too.
+    A value is found in a text when any of its search_forms occurs in the text, or any of its canon variants
+    (value_forms: afcore.canon_variants whose pre-strip form is at least MIN_LEN chars and not an ignored word)
+    occurs in any canon variant of the text. A value equal to a valid owner literal, exactly or in canonical form
+    as before Task 8b (canon variant A without the full strip), is exempt. `values` lists the checked values in
+    report order (sorted); hits(text) returns their indices.
+    For HTML (hits(..., html=True)) both rendered views are matched the same way (search forms in every canon
+    variant and pre-strip form of the view), and each value's whitespace-free forms (value_forms flats) are
+    searched in no_space of every canon variant of view J; in that comparison a value whose whitespace-free form
+    equals no_space of an owner literal's canon variant is exempt too.
     """
 
     def __init__(self, values, owner_literals=frozenset()):
         owned = frozenset(l.strip() for l in owner_literals if afcore.is_valid_owner_literal(l))
-        owned_canon = frozenset(afcore.canon(l) for l in owned)
-        self.values = sorted(v for v in values if v not in owned and afcore.canon(v) not in owned_canon)
+        owned_pairs = [afcore.canon_pairs(l) for l in owned]
+        owned_pre = frozenset(ps[0][0] for ps in owned_pairs)  # canon as before Task 8b
+        owned_flat = frozenset(no_space(v) for ps in owned_pairs for _, v in ps)
+        self.values = sorted(v for v in values if v not in owned and afcore.canon_pairs(v)[0][0] not in owned_pre)
         self.forms = [search_forms(v) for v in self.values]
-        canons = [afcore.canon(v) for v in self.values]
-        self.canons = [c if len(c) >= MIN_LEN and c.lower() not in _IGNORED else None for c in canons]
-        owned_flat = frozenset(no_space(c) for c in owned_canon)
-        flats = [no_space(c) for c in canons]
-        self.flats = [f if len(f) >= MIN_LEN and f.lower() not in _IGNORED and f not in owned_flat else None
-                      for f in flats]
+        vf = [value_forms(v) for v in self.values]
+        self.variants = [f[0] for f in vf]
+        self.bare = {k: f[1] for k, f in enumerate(vf) if f[1]}
+        self.flats = [tuple(x for x in f[2] if x not in owned_flat) for f in vf]
         self._idx = None
         if sum(len(fs) for fs in self.forms) > _INDEX_MIN_FORMS:
             self._idx = (_index((f, k) for k, fs in enumerate(self.forms) for f in fs),
-                         _index((c, k) for k, c in enumerate(self.canons) if c is not None),
-                         _index((f, k) for k, f in enumerate(self.flats) if f is not None))
+                         _index((c, k) for k, cs in enumerate(self.variants) for c in cs),
+                         _index((f, k) for k, fs in enumerate(self.flats) for f in fs))
 
-    def _hits(self, text, ctext):
+    def _any(self, i, entries, texts):
+        """Indices k with any entries[k] in any of `texts` (the prefix index i when indexed)."""
         if self._idx is not None:
-            return _find(self._idx[0], text) | _find(self._idx[1], ctext)
-        return {k for k, (fs, cv) in enumerate(zip(self.forms, self.canons))
-                if any(f in text for f in fs) or (cv is not None and cv in ctext)}
+            found = set()
+            for t in texts:
+                found |= _find(self._idx[i], t)
+            return found
+        return {k for k, es in enumerate(entries) if any(e in t for e in es for t in texts)}
 
-    def _flat_hits(self, flat):
-        if self._idx is not None:
-            return _find(self._idx[2], flat)
-        return {k for k, f in enumerate(self.flats) if f is not None and f in flat}
+    def _match(self, form_texts, t):
+        found = self._any(0, self.forms, form_texts) | self._any(1, self.variants, t.posts)
+        if self.bare:
+            found |= {k for k, bs in self.bare.items() if any(b in p for b in bs for p in t.pres)}
+        return found
 
     def hits(self, text, html=False):
         """Sorted indices (into self.values) of the values found in `text`. With html=True both rendered views
-        (rendered_text: J joined across every tag, S spaced at every tag) are matched by the same rules too, and
-        each value's whitespace-free form (self.flats) is searched in view J with all whitespace removed: a
-        rendering that needs a space at one tag boundary and a join at another is in neither view."""
-        found = self._hits(text, afcore.canon(text))
+        (rendered_raw: J joined across every tag, S spaced at every tag) are matched by the same rules too, and
+        each value's whitespace-free forms are searched in view J with all whitespace removed: a rendering that
+        needs a space at one tag boundary and a join at another is in neither view."""
+        found = self._match((text,), _Texts(afcore.canon_pairs(text)))
         if html:
-            j, sp = rendered_text(text)
-            found |= self._hits(j, j) | self._hits(sp, sp) | self._flat_hits(no_space(j))
+            jt, st = (_Texts(afcore.canon_pairs(v)) for v in rendered_raw(text))
+            for t in (jt, st):
+                found |= self._match(tuple(dict.fromkeys(t.pres + t.posts)), t)
+            found |= self._any(2, self.flats, tuple(dict.fromkeys(no_space(v) for v in jt.posts)))
         return sorted(found)
 
 
@@ -626,7 +673,8 @@ _read_text = read_text
 def scan(project_root, values, owner_literals=frozenset(), exclude=()):
     """LK1 error per (file, value) pair found (ValueMatcher), in a text file outside the skipped dirs.
 
-    canon(file text) is computed once per file; each (file, value) pair is reported once. A value equal to an
+    The canon variants of the file text (and of its rendered views) are computed once per file, the value forms
+    and indexes once per scan; each (file, value) pair is reported once. A value equal to an
     owner literal, exactly or in canonical form, is dropped; nothing else is.
     """
     m = ValueMatcher(values, owner_literals)

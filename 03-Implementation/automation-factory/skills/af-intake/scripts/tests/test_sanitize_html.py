@@ -70,6 +70,27 @@ PROBE7_FORMAT = dict(
     [("chr_%04X" % cp, "<td>KimLee</td><button>Kim%sLee</button>" % chr(cp)) for cp in FORMAT_CPS] +
     [("lrm", "<td>KimLee</td><button>Kim&lrm;Lee</button>"), ("rlm", "<td>KimLee</td><button>Kim&rlm;Lee</button>")])
 PROBE7 = dict(PROBE7_MIXED, **PROBE7_FORMAT)
+# Task 8b fix round 1 (probe13-17): a mark removed only AFTER decoding (a '%' before it never joins the hex letters
+# after it); the whole Default_Ignorable_Code_Point set; non-whitespace control characters.
+LRM = chr(0x200E)
+PROBE8_DECODE = {
+    "pct_lrm_label": "<td>BedSmith</td><label>%&lrm;Bed<b></b>Smith</label>",
+    "pct_lrm_btn": "<td>Dean Fox</td><button>%&rlm;Dean<br>F<b></b>ox</button>",
+    "pct_lrm_raw": "<td>BedSmith</td><label>%" + LRM + "Bed<b></b>Smith</label>",
+    "amp_case": "<td>Adam Cole</td><label>%&#x2066;Adam</label><label>Cole</label>",
+    "btn_pct_lrm": "<td>BedSmith</td><button>%&lrm;Bed<b></b>Smith</button>",
+    "btn_pct_rlm": "<td>Ada Cole</td><button>%&#x200F;Ada<b></b> Cole</button>",
+    "btn_pct_2061": "<td>FabLee</td><button>%&#x2061;Fab<i></i>Lee</button>",
+    "pct_zwsp": "<td>BedSmith</td><label>%&#8203;Bed<b></b>Smith</label>",
+    "pct_shy": "<td>BedSmith</td><label>%&shy;Bed<b></b>Smith</label>",
+}
+PROBE8_CPS = (0x17B4, 0x17B5, 0x180B, 0x180C, 0x180D, 0x180F, 0x2065, 0xFFF0, 0xE0000, 0xE0080, 0xE01F0,
+              0x0001, 0x007F, 0x001C)
+PROBE8_IGNORABLE = dict(
+    [("ent_%04X" % cp, "<td>KimLee</td><button>Kim&#x%X;Lee</button>" % cp) for cp in PROBE8_CPS] +
+    [("chr_%04X" % cp, "<td>KimLee</td><button>Kim%sLee</button>" % chr(cp)) for cp in PROBE8_CPS + (0x0085,)])
+PROBE8 = dict(PROBE8_DECODE, **PROBE8_IGNORABLE)
+PROBE8_NAMES = ("Kim", "Bed", "Dean", "Adam", "Ada", "Fab")
 # Kept pieces that only form a collected value across an emitted tag: only the final self-check sees it.
 FALLBACK = "<td>Kim&quot;&gt;Lee</td><label title='Kim'>Lee</label><input id='userBox' class='wide'>"
 UNSANITIZABLE = "<td>label&gt;</td><label>Name</label>"
@@ -313,6 +334,19 @@ class AttributeTests(unittest.TestCase):
                 m = leak_check.ValueMatcher(leak_check.collect_from_html(html))
                 self.assertEqual(m.hits(out, html=True), [])
 
+    def test_fix_round1_probes_caught(self):
+        # Task 8b fix round 1: probe13-17 cases are caught by the parity net or the self-check; no name is kept
+        for name, html in PROBE8.items():
+            with self.subTest(probe=name):
+                out, counts = sh.sanitize_html(html)
+                self.assertGreater(counts["fallback_strict"] + counts["parity_dropped"], 0)
+                self.assertFalse([n for n in PROBE8_NAMES if n in out])
+                m = leak_check.ValueMatcher(leak_check.collect_from_html(html))
+                self.assertEqual(m.hits(out, html=True), [])
+        # &#x85; is NEL by number: HTML maps it to U+2026 (as browsers do), so "KimLee" is never shown; kept as is
+        out, counts = sh.sanitize_html("<td>KimLee</td><button>Kim&#x85;Lee</button>")
+        self.assertEqual(counts["fallback_strict"], 0)
+
     def test_self_check_error_when_strict_still_hits(self):
         with self.assertRaises(sh.SanitizeError) as cm:
             sh.sanitize_html(UNSANITIZABLE)
@@ -439,7 +473,7 @@ class LeakParityTests(unittest.TestCase):
 
     def test_probe4_and_fallback_pass_leak_check(self):
         # fix round 3: joins, class whole value and the strict fallback, end to end through the gate
-        cases = dict(PROBE4, fallback=FALLBACK, **PROBE5, **PROBE6, **PROBE7)
+        cases = dict(PROBE4, fallback=FALLBACK, **PROBE5, **PROBE6, **PROBE7, **PROBE8)
         for name, html in cases.items():
             with self.subTest(probe=name):
                 values = self.place(name + ".html", html)

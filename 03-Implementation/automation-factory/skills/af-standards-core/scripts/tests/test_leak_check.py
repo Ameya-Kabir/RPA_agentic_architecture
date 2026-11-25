@@ -1,7 +1,9 @@
 import contextlib
+import importlib.util
 import io
 import json
 import os
+import random
 import shutil
 import sys
 import tempfile
@@ -617,6 +619,95 @@ class ProjectTests(unittest.TestCase):
         m = leak_check.ValueMatcher(vals)
         self.assertEqual(m.hits("<button>Kim&lrm;Lee&rlm;</button>"), [0])
         self.assertEqual(m.hits("<button>Kim&lrm;Lee</button>", html=True), [0])
+
+    def test_fix_round1_probes_on_the_gate(self):
+        # Task 8b fix round 1 (probe13/14/16/17): the full strip runs after decoding, never inside the loop (a '%'
+        # before a removed mark must not join the hex letters after it), and variant B (nothing removed inside the
+        # loop) also catches the original six; the whole Default_Ignorable_Code_Point set and non-whitespace
+        # controls are removed. Each leaking page is found in .html files through scan.
+        cases = {
+            "pct_lrm_label": ("<td>BedSmith</td>", "<label>%&lrm;Bed<b></b>Smith</label>"),
+            "pct_lrm_btn": ("<td>Dean Fox</td>", "<button>%&rlm;Dean<br>F<b></b>ox</button>"),
+            "pct_lrm_raw": ("<td>BedSmith</td>", "<label>%" + chr(0x200E) + "Bed<b></b>Smith</label>"),
+            "amp_case": ("<td>Adam Cole</td>", "<label>%&#x2066;Adam</label><label>Cole</label>"),
+            "pct_zwsp": ("<td>BedSmith</td>", "<label>%&#8203;Bed<b></b>Smith</label>"),
+            "pct_shy": ("<td>BedSmith</td>", "<label>%&shy;Bed<b></b>Smith</label>"),
+        }
+        for cp in (0x17B4, 0x17B5, 0x180B, 0x180C, 0x180D, 0x180F, 0x2065, 0xFFF0, 0xE0000, 0xE0080, 0xE01F0,
+                   0x0001, 0x007F, 0x001C):
+            cases["ent_%04X" % cp] = ("<td>KimLee</td>", "<button>Kim&#x%X;Lee</button>" % cp)
+            cases["chr_%04X" % cp] = ("<td>KimLee</td>", "<button>Kim%sLee</button>" % chr(cp))
+        cases["chr_0085"] = ("<td>KimLee</td>", "<button>Kim%sLee</button>" % chr(0x85))
+        for name, (raw, page) in cases.items():
+            with self.subTest(case=name):
+                vals = leak_check.collect_from_html(raw)
+                self.assertEqual(leak_check.ValueMatcher(vals).hits(page, html=True), [0])
+                self.write("p.html", page)
+                self.assertEqual([f.path for f in leak_check.scan(self.root, vals)], ["p.html"])
+        # outside HTML the same marks are found by the canon variants (no rendered view needed)
+        m = leak_check.ValueMatcher({"BedSmith"})
+        for t in ("%&lrm;BedSmith", "%&#8203;BedSmith", "%&shy;BedSmith", "Bed" + chr(0x180B) + "Smith",
+                  "Bed" + chr(1) + "Smith", "Bed%E1%A0%8BSmith"):
+            self.assertEqual(m.hits(t), [0], ascii(t))
+
+    def test_min_len_uses_pre_strip_length(self):
+        # Task 8b fix round 1: a value that becomes shorter than MIN_LEN once invisible characters are stripped
+        # keeps every canon path it had before Task 8b; one of invisible characters only is matched as before
+        lrm = chr(0x200E)
+        m = leak_check.ValueMatcher({"Kim" + lrm})
+        self.assertEqual(m.values, ["Kim" + lrm])
+        self.assertEqual(m.hits("<p>Kim&lrm;</p>"), [0])
+        self.assertEqual(m.hits("<p>Kim&lrm;</p>", html=True), [0])
+        self.assertEqual(m.hits("<p>Ki<b></b>m</p>", html=True), [0])  # its stripped variant, in view J
+        bare = leak_check.ValueMatcher({lrm * 4})
+        self.assertEqual(bare.hits("x&lrm;&lrm;&lrm;&lrm;y"), [0])
+        self.assertEqual(bare.hits("plain text", html=True), [])  # stripping to nothing never matches everything
+        self.assertEqual(leak_check.value_forms(lrm * 4), ((), (lrm * 4,), ()))
+        # an ignored word is decided on the pre-strip form, the flat path on its whitespace-free pre-strip form
+        self.assertEqual(leak_check.value_forms("nu ll"), (("nu ll",), (), ()))
+
+    def test_no_match_lost_against_pre8b(self):
+        # Task 8b fix round 1: seeded differential fuzz. Every match the frozen pre-8b matching finds
+        # (_reference_pre8b.py, test-only) is still found, as plain text and as HTML, plain and indexed matcher.
+        spec = importlib.util.spec_from_file_location("_reference_pre8b", os.path.join(HERE, "_reference_pre8b.py"))
+        ref = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ref)
+        rnd = random.Random(8021)
+        inv = [chr(c) for c in (0x200E, 0x200B, 0x2066, 0x180E, 0xE0041, 0x034F, 0xFE0F, 0x00AD, 0x180B, 0x0001,
+                                0x007F, 0x0085, 0x001C, 0x17B4, 0xFFF0, 0x2060, 0xFEFF)]
+        atoms = ["K", "i", "m", " ", "L", "e", "a", "b", "4", "1", "%", "&", "#", ";", "x", "amp", "%41", "%20",
+                 "+", "&amp;", "&#x200E;", "&lrm;", "&shy;", "&#8203;", "%E2%80%8E", "%E2%80%8B", "&lt;", "<b>",
+                 "</b>", "<br>", "</td><td>", "\n", "\t", chr(0xA0)] + inv
+
+        def rs(lo, hi):
+            return "".join(rnd.choice(atoms) for _ in range(rnd.randint(lo, hi)))
+
+        lost, cases = [], 2400
+        for case in range(cases):
+            vals = {v.strip() for v in (rs(2, 8) for _ in range(rnd.randint(1, 6))) if len(v.strip()) >= 4}
+            vals = vals or {"Kim Lee"}
+            owners = {rs(2, 5) for _ in range(rnd.randint(0, 2))} | (
+                {rnd.choice(sorted(vals))} if rnd.random() < 0.2 else set())
+            text = rs(0, 40)
+            for _ in range(rnd.randint(0, 3)):
+                v = rnd.choice(sorted(vals))
+                w = "".join(ch + (rnd.choice(inv + ["<b></b>", "<br>", " ", "%", "&"]) if rnd.random() < 0.2 else "")
+                            for ch in v)
+                p = rnd.randint(0, len(text))
+                text = text[:p] + w + text[p:]
+            old = ref.ValueMatcher(vals, owners)
+            new = leak_check.ValueMatcher(vals, owners)
+            matchers = [new]
+            if case % 4 == 0:
+                with mock.patch.object(leak_check, "_INDEX_MIN_FORMS", 0):
+                    matchers.append(leak_check.ValueMatcher(vals, owners))
+            for html in (False, True):
+                want = {old.values[k] for k in old.hits(text, html=html)}
+                for m in matchers:
+                    got = {m.values[k] for k in m.hits(text, html=html)}
+                    if want - got:
+                        lost.append((case, html, m._idx is not None))
+        self.assertEqual(lost, [])
 
     def test_rendered_text(self):
         # fix round 5: two views (J joined, S spaced); comments, script and style add nothing; </br> is a tag

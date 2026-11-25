@@ -17,7 +17,7 @@ import sanitize_html as sh  # noqa: E402
 import leak_check  # noqa: E402
 import afcore  # noqa: E402
 from test_sanitize_html import (FALLBACK, PROBE3, PROBE4, PROBE5, PROBE6, PROBE7_FORMAT, PROBE7_MIXED,  # noqa: E402
-                                UNSANITIZABLE)
+                                PROBE8, PROBE8_NAMES, UNSANITIZABLE)
 
 OWNER_PROBE = "<td>Patient\n    Name</td><td>Referral+Status</td><th>Patient Name</th><th>Referral Status</th>"
 OWNER_LITERALS = {"Patient Name", "Referral Status"}
@@ -300,6 +300,16 @@ class CliTests(unittest.TestCase):
                 self.assertNotIn("Kim", json.dumps(inv, ensure_ascii=False))
                 for page in (raw, sh.sanitize_html(raw)[0]):
                     self.assertNotIn("Kim", json.dumps(hi.inventory(page), ensure_ascii=False))
+
+    def test_fix_round1_probes_stdout_passes_gate(self):
+        # Task 8b fix round 1 (probe13-17): no name reaches stdout, raw or sanitized input
+        for name, raw in PROBE8.items():
+            with self.subTest(probe=name):
+                inv = json.dumps(self._stdout_clean(name, raw), ensure_ascii=False)
+                self.assertFalse([n for n in PROBE8_NAMES if n in inv])
+                for page in (raw, sh.sanitize_html(raw)[0]):
+                    text = json.dumps(hi.inventory(page), ensure_ascii=False)
+                    self.assertFalse([n for n in PROBE8_NAMES if n in text])
 
     def test_owner_literal_probe_stdout_passes_gate(self):
         # fix round 3 (probe6): canonical owner-literal variants; the step document's literals pass too

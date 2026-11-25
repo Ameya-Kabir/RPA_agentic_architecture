@@ -54,16 +54,22 @@ def tag_of(action):
 class Taint:
     """Recorded strings of a run: anything derived from an input that contains one is never written
     (case-insensitive). Owner-given names (file labels, module ids) use `exact=True`, as leak_check does.
-    Canon-aware (fix round 3): canon(s) is also searched for afcore.canon of each recorded string, as the gate does."""
+    Canon-aware (fix round 3; Task 8b fix round 1): every canon variant of `s` (afcore.canon_variants) is searched
+    for every canon variant of each recorded string, with leak_check.value_forms deciding which count (the length
+    before invisible characters are stripped), as the gate does."""
 
     def __init__(self, values=()):
-        # prefix of MIN_LEN -> length -> values: (folded, exact) as given, then (folded, exact) canonical forms
-        self.idx = ({}, {}, {}, {})
+        # prefix of MIN_LEN -> length -> values: (folded, exact) as given, (folded, exact) canon variants,
+        # (folded, exact) pre-strip forms of values that strip to nothing (leak_check.value_forms bare)
+        self.idx = ({}, {}, {}, {}, {}, {})
         for v in values:
-            for base, w0 in ((0, v.strip()), (2, afcore.canon(v))):
-                if len(w0) >= leak_check.MIN_LEN and w0.lower() not in leak_check.IGNORED:
-                    for k, w in ((base, w0.lower()), (base + 1, w0)):
-                        self.idx[k].setdefault(w[:leak_check.MIN_LEN], {}).setdefault(len(w), set()).add(w)
+            w0 = v.strip()
+            entries = [(0, w0)] if len(w0) >= leak_check.MIN_LEN and w0.lower() not in leak_check.IGNORED else []
+            variants, bare, _ = leak_check.value_forms(v)
+            entries += [(2, c) for c in variants] + [(4, b) for b in bare]
+            for base, w1 in entries:
+                for k, w in ((base, w1.lower()), (base + 1, w1)):
+                    self.idx[k].setdefault(w[:leak_check.MIN_LEN], {}).setdefault(len(w), set()).add(w)
 
     @staticmethod
     def _hit(idx, s):
@@ -75,12 +81,17 @@ class Taint:
         return False
 
     def hit(self, s, exact=False):
-        """True when `s` contains a recorded string, or canon(s) contains a recorded string's canonical form."""
+        """True when `s` contains a recorded string, or a canon variant of `s` contains a canon variant of one."""
         s = s or ""
-        c = afcore.canon(s)
-        if exact:
-            return self._hit(self.idx[1], s) or self._hit(self.idx[3], c)
-        return self._hit(self.idx[0], s.lower()) or self._hit(self.idx[2], c.lower())
+        e = 1 if exact else 0
+        fold = (lambda x: x) if exact else str.lower
+        if self._hit(self.idx[e], fold(s)):
+            return True
+        pairs = afcore.canon_pairs(s)
+        if any(self._hit(self.idx[2 + e], fold(c)) for c in dict.fromkeys(v for _, v in pairs)):
+            return True
+        return bool(self.idx[4 + e]) and any(self._hit(self.idx[4 + e], fold(c))
+                                             for c in dict.fromkeys(p for p, _ in pairs))
 
 
 # ------------------------------------------------------------------ XPath
