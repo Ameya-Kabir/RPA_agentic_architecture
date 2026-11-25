@@ -16,7 +16,7 @@ import html_inventory as hi  # noqa: E402
 import sanitize_html as sh  # noqa: E402
 import leak_check  # noqa: E402
 import afcore  # noqa: E402
-from test_sanitize_html import FALLBACK, PROBE3, PROBE4, PROBE5, UNSANITIZABLE  # noqa: E402
+from test_sanitize_html import FALLBACK, PROBE3, PROBE4, PROBE5, PROBE6, UNSANITIZABLE  # noqa: E402
 
 OWNER_PROBE = "<td>Patient\n    Name</td><td>Referral+Status</td><th>Patient Name</th><th>Referral Status</th>"
 OWNER_LITERALS = {"Patient Name", "Referral Status"}
@@ -271,12 +271,16 @@ class CliTests(unittest.TestCase):
 
     def test_probe4_and_fallback_stdout_passes_gate(self):
         # fix round 3: joined pieces never reach stdout, neither as attributes nor as suggestions
-        for name, raw in dict(PROBE4, fallback=FALLBACK, **PROBE5).items():
+        for name, raw in dict(PROBE4, fallback=FALLBACK, **PROBE5, **PROBE6).items():
             with self.subTest(probe=name):
                 inv = self._stdout_clean(name, raw)
                 self.assertNotIn("Kim", json.dumps(inv))
         self.assertFalse([s for e in hi.inventory(PROBE4["comment_join"]) for s in e["suggested"]
                           if "Kim" in s["value"]])
+        # probe10: no text suggestion carries the joined value, raw or sanitized input
+        for name in ("btn_del", "lbl_input_q", "btn_end_br", "lbl_end_br_q", "soft_hyphen"):
+            for page in (PROBE6[name], sh.sanitize_html(PROBE6[name])[0]):
+                self.assertNotIn("Kim", json.dumps(hi.inventory(page)), name)
 
     def test_owner_literal_probe_stdout_passes_gate(self):
         # fix round 3 (probe6): canonical owner-literal variants; the step document's literals pass too

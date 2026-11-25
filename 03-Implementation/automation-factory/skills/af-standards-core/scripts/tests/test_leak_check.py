@@ -334,7 +334,7 @@ class ProjectTests(unittest.TestCase):
         self.root = os.path.join(self.tmp, "proj")
         os.makedirs(self.root)
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.write("01-Resources/raw/journey.json", "﻿" + json.dumps(journey(
+        self.write("01-Resources/raw/journey.json", "\ufeff" + json.dumps(journey(
             event(eventType="Web Set Value", id="Account_ID", value=USER),
             event(eventType="Web Set Value", value=OTP))))
         self.write("01-Resources/raw/page.html", "<div>%s</div><label>User ID</label>" % EMAIL)
@@ -507,6 +507,16 @@ class ProjectTests(unittest.TestCase):
         big = leak_check.ValueMatcher(many)
         text = "x typed-00042 y Kim%20Lee z typed%2D00007"
         self.assertEqual(sorted(big.values[k] for k in big.hits(text)), ["Kim Lee", "typed-00007", "typed-00042"])
+        # both index search paths (str.find per prefix, and the per-position scan) give the same answers
+        with mock.patch.object(leak_check, "_FIND_BY_PREFIX", 0):
+            self.assertEqual(sorted(big.values[k] for k in big.hits(text, html=True)),
+                             ["Kim Lee", "typed-00007", "typed-00042"])
+        varied = leak_check.ValueMatcher({"v%04d-%s" % (i, chr(97 + i % 26) * 3) for i in range(400)})
+        sample = "a v0007-hhh b v0399-jjj c v0400-kkk"
+        fast = varied.hits(sample)
+        with mock.patch.object(leak_check, "_FIND_BY_PREFIX", 10 ** 6):
+            self.assertEqual(varied.hits(sample), fast)
+        self.assertEqual([varied.values[k] for k in fast], ["v0007-hhh", "v0399-jjj"])
 
     def test_html_rendered_text_matched(self):
         # fix round 4: for .html/.htm, the text a browser shows is matched too (inline tags join with no separator)
@@ -515,31 +525,59 @@ class ProjectTests(unittest.TestCase):
         self.write("c.htm", "<option>Kim<x-y></x-y> Lee</option>")
         self.write("d.html", "<p>Kim<!-- x --><script>1</script><style>p{}</style> Lee</p>")
         self.write("e.txt", "<label>Kim<b></b> Lee</label>")  # not HTML: no rendered view
-        self.write("f.html", "<p>Kim<br>Lee</p>")              # br renders as a space
+        self.write("f.html", "<p>Kim<br>Lee</p>")              # br: the spaced view
         fs = leak_check.scan(self.root, {"Kim Lee"})
         self.assertEqual(sorted(f.path for f in fs), ["a.html", "b.html", "c.htm", "d.html", "f.html"])
         # owner literals exempt in the rendered view as well
         self.assertEqual(leak_check.scan(self.root, {"Kim Lee"}, owner_literals={"Kim Lee"}), [])
 
-    def test_html_block_boundary_is_a_space(self):
-        # Negative control. A block boundary ends a run with a space, so cells never fuse into one word:
-        # "KimLee" is not found across <td>s but is found across inline <b>s. A value that itself contains a
-        # space ("Kim Lee") IS found across adjacent cells: the browser shows the two words side by side, so the
-        # gate fails closed there. (Values the gate collects from a page are per text node, so a page of separate
-        # cells "Kim" / "Lee" yields only those, which are shorter than MIN_LEN and never collected.)
+    def test_html_every_tag_boundary_joins_and_spaces(self):
+        # fix round 5: no inline-tag list. Every tag boundary is matched both ways: joined with no separator
+        # (view J) and as one space (view S). So "KimLee" and "Kim Lee" are both found across cells as well as
+        # across inline tags. This over-matches on purpose (fails closed). The page's own per-cell values
+        # ("Kim", "Lee") are shorter than MIN_LEN and are never collected.
         self.write("cells.html", "<table><tr><td>Kim</td><td>Lee</td></tr></table>")
         self.write("inline.html", "<p><b>Kim</b><b>Lee</b></p>")
-        self.assertEqual([f.path for f in leak_check.scan(self.root, {"KimLee"})], ["inline.html"])
-        self.assertEqual(sorted(f.path for f in leak_check.scan(self.root, {"Kim Lee"})), ["cells.html"])
+        self.write("plain.txt", "<p><b>Kim</b><b>Lee</b></p>")  # not HTML: no rendered views
+        self.assertEqual(sorted(f.path for f in leak_check.scan(self.root, {"KimLee"})), ["cells.html", "inline.html"])
+        self.assertEqual(sorted(f.path for f in leak_check.scan(self.root, {"Kim Lee"})), ["cells.html", "inline.html"])
         self.assertEqual(leak_check.collect_from_html("<table><tr><td>Kim</td><td>Lee</td></tr></table>"), set())
 
+    def test_html_probe9_inline_level_elements(self):
+        # fix round 5 (probe9/probe10): label, img, input, button, del, ins, select, textarea and </br> inside text
+        files = {"label.html": "<label>Kim<label></label>Lee</label>", "img.html": "<label>Kim<img src='x'>Lee</label>",
+                 "input.html": "<label>Kim<input type='hidden'>Lee</label>",
+                 "button.html": "<label>Kim<button></button>Lee</label>", "del.html": "<button>Kim<del></del>Lee</button>",
+                 "ins.html": "<p>Kim<ins></ins>Lee</p>", "select.html": "<p>Kim<select></select>Lee</p>",
+                 "textarea.html": "<p>Kim<textarea></textarea>Lee</p>", "endbr.html": "<label>Kim</br>Lee</label>",
+                 "page.xhtml": "<p>Kim<del></del>Lee</p>", "page.mhtml": "<p>Kim<del></del>Lee</p>"}
+        for name, text in files.items():
+            self.write(name, text)
+        self.assertEqual(sorted(f.path for f in leak_check.scan(self.root, {"KimLee"})), sorted(files))
+        self.assertEqual([f.path for f in leak_check.scan(self.root, {"Kim Lee"}) if f.path == "endbr.html"],
+                         ["endbr.html"])
+        self.assertIn(".xhtml", leak_check.TEXT_EXTS)
+        self.assertIn(".mhtml", leak_check.TEXT_EXTS)
+
     def test_rendered_text(self):
+        # fix round 5: two views (J joined, S spaced); comments, script and style add nothing; </br> is a tag
         r = leak_check.rendered_text
-        self.assertEqual(r("<label>Kim<b></b> Lee</label>"), "Kim Lee")
-        self.assertEqual(r("<div>Kim</div><div>Lee</div>"), "Kim Lee")
-        self.assertEqual(r("<span>Ki</span><em>m</em><my-tag>Lee</my-tag>"), "KimLee")
-        self.assertEqual(r("<p>a<script>var x=1</script><style>.y{}</style><!-- c -->b</p>"), "ab")
-        self.assertEqual(r("<td>Tom &amp;amp; Co</td>"), "Tom & Co")
+        self.assertEqual(r("<label>Kim<b></b>Lee</label>"), ("KimLee", "Kim Lee"))
+        self.assertEqual(r("<label>Kim<b></b> Lee</label>"), ("Kim Lee", "Kim Lee"))
+        self.assertEqual(r("<div>Kim</div><div>Lee</div>"), ("KimLee", "Kim Lee"))
+        self.assertEqual(r("<label>Kim</br>Lee</label>"), ("KimLee", "Kim Lee"))
+        self.assertEqual(r("<label>Kim<br/>Lee</label>"), ("KimLee", "Kim Lee"))
+        self.assertEqual(r("<p>a<script>var x=1</script><style>.y{}</style><!-- c --><?pi?>b</p>"), ("ab", "ab"))
+        self.assertEqual(r("<td>Tom &amp;amp; Co</td>"), ("Tom & Co", "Tom & Co"))
+        self.assertEqual(r("<td>Kim&#8203;Lee</td><td>Ann&shy;Bell</td>"), ("KimLeeAnnBell", "KimLee AnnBell"))
+        self.assertEqual(r(""), ("", ""))
+
+    def test_rendered_text_malformed_never_raises(self):
+        for c in ("<![foo", "<![if !IE]>Kim<![endif]>", "<!", "</", "<a b='", "<!--", "<!DOCTYPE", "<?",
+                  "<![CDATA[x", "<a<b<c", "&#xffffffff;", "&#0;", "</>", "<script>", "<x " * 200, "<!--->", "<!a"):
+            j, sp = leak_check.rendered_text(c)
+            self.assertIsInstance(j, str)
+            self.assertIsInstance(sp, str)
 
     def test_raw_utf16_page_collected(self):
         # fix round 4: raw pages are decoded by BOM like scanned files (read_text)

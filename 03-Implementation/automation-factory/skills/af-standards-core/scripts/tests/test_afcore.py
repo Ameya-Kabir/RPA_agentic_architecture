@@ -182,6 +182,11 @@ class AfcoreTests(unittest.TestCase):
         self.assertEqual(c("  Jane\n\t  Roe+Jr "), "Jane Roe Jr")
         self.assertEqual(c(""), "")
         self.assertEqual(c(None), "")
+        # fix round 5: zero-width and soft-hyphen characters are removed
+        self.assertEqual(c("Kim&#8203;Lee"), "KimLee")
+        self.assertEqual(c("Kim&shy;Lee"), "KimLee")
+        self.assertEqual(c("K\u200bi\u200cm\u200d \u2060Lee\ufeff\u00ad"), "Kim Lee")
+        self.assertEqual(c("Kim%E2%80%8BLee"), "KimLee")
         # at most 6 passes: a 7-fold encoding stops partway (no endless decoding)
         deep = "Kim Lee"
         for _ in range(8):

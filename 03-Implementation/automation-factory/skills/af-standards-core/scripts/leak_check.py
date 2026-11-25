@@ -18,8 +18,9 @@ Collects recorded values (spec section 12) from raw inputs (default <root>/01-Re
   href/src URL values (query/fragment values, dynamic path segments); dynamic id / name / class / data-* tokens.
 Values shorter than 4 chars and true/false/null/none (and sanitize_html's marker [text]) are ignored. Then every
 text file of the project (outside raw/target/.git/node_modules/.venv/__pycache__) is searched for each value, raw or
-JSON/HTML/XML/URL-escaped, and in canonical form (afcore.canon) in canon(file text) (ValueMatcher); for .html/.htm
-also in the rendered text (rendered_text: tags removed, inline elements joined). Files are decoded by BOM (read_text).
+JSON/HTML/XML/URL-escaped, and in canonical form (afcore.canon) in canon(file text) (ValueMatcher); for
+.html/.htm/.xhtml/.mhtml also in both rendered views (rendered_text: text joined across every tag, and spaced at
+every tag). Files are decoded by BOM (read_text).
 Findings name the file and `recorded value #k (length n)`; the value itself is never printed.
 LK0 unreadable input, LK1 leak, LK2 nothing to check against (warn by default, error with --raw), LK3 step
 document invalid so its owner literals were ignored (warn).
@@ -46,8 +47,9 @@ MIN_LEN = 4
 # "[text]" is sanitize_html's marker for a replaced text node: never recorded data (a re-sanitized page holds it).
 _IGNORED = frozenset(("true", "false", "null", "none", "[text]"))
 IGNORED = _IGNORED
-TEXT_EXTS = (".json", ".md", ".java", ".html", ".htm", ".txt", ".xml", ".properties", ".csv",
+TEXT_EXTS = (".json", ".md", ".java", ".html", ".htm", ".xhtml", ".mhtml", ".txt", ".xml", ".properties", ".csv",
              ".yaml", ".yml", ".psw", ".psp", ".js", ".ts", ".py")
+HTML_EXTS = (".html", ".htm", ".xhtml", ".mhtml")  # also matched in their rendered views
 SKIP_DIRS = tuple(inspect.signature(afcore.walk_files).parameters["skip_dirs"].default) + (
     "node_modules", ".venv", "__pycache__")
 _ATTR_FIELDS = ("id", "name", "className")
@@ -351,45 +353,31 @@ def visible_text(markup):
 
 _visible_text = visible_text
 
-# Rendered view of a page (fix round 4): inline elements join their text with no separator, every other element
-# ends a run with a space, <br> is a space; comments, script and style contribute nothing.
-INLINE_TAGS = frozenset((
-    "a abbr b bdi bdo cite code data dfn em i kbd mark q s samp small span strong sub sup time u var wbr").split())
-# Standard HTML element names; any other (unknown or custom) tag is treated as inline.
-_KNOWN_TAGS = frozenset((
-    "a abbr address area article aside audio b base bdi bdo blockquote body br button canvas caption cite code col "
-    "colgroup data datalist dd del details dfn dialog div dl dt em embed fieldset figcaption figure footer form "
-    "frame frameset h1 h2 h3 h4 h5 h6 head header hgroup hr html i iframe img input ins kbd label legend li link "
-    "main map mark menu meta meter nav noframes noscript object ol optgroup option output p param picture pre "
-    "progress q rp rt ruby s samp script search section select slot small source span strong style sub summary "
-    "sup table tbody td template textarea tfoot th thead time title tr track u ul var video wbr").split())
-
-
+# Rendered views of a page (fix round 5): no tag list. Every tag boundary (start, end or self-closing tag,
+# including <br> and </br>) is matched both ways: joined with no separator (view J) and as one space (view S).
+# Comments, processing instructions, declarations, script and style contribute nothing.
 class _RenderParser(PageParser):
-    """PageParser collecting the text a browser shows (see INLINE_TAGS)."""
+    """PageParser collecting text pieces, with None at every tag boundary."""
 
     def __init__(self):
         super().__init__()
         self.parts = []
 
-    def _sep(self, tag):
-        if tag == "br":
-            self.parts.append(" ")
-        elif tag not in INLINE_TAGS and tag not in _SKIP_TEXT and tag in _KNOWN_TAGS:
-            self.parts.append(" ")
+    def _boundary(self, tag):
+        if tag not in _SKIP_TEXT:
+            self.parts.append(None)
 
     def handle_starttag(self, tag, attrs):
         super().handle_starttag(tag, attrs)
-        self._sep(tag)
+        self._boundary(tag)
 
     def handle_startendtag(self, tag, attrs):
         super().handle_startendtag(tag, attrs)
-        self._sep(tag)
+        self._boundary(tag)
 
     def handle_endtag(self, tag):
         super().handle_endtag(tag)
-        if tag != "br":
-            self._sep(tag)
+        self._boundary(tag)
 
     def handle_data(self, data):
         if self.current_tag() not in _SKIP_TEXT:
@@ -397,11 +385,13 @@ class _RenderParser(PageParser):
 
 
 def rendered_text(html):
-    """afcore.canon of the text a browser shows for `html` (inline tags joined without a separator)."""
+    """(view J, view S) of `html`, each through afcore.canon: J joins the text across every tag with no
+    separator, S puts one space at every tag boundary. Comments, script and style contribute nothing."""
     p = _RenderParser()
     p.feed(html or "")
     p.close()
-    return afcore.canon("".join(p.parts))
+    return (afcore.canon("".join(x for x in p.parts if x is not None)),
+            afcore.canon("".join(" " if x is None else x for x in p.parts)))
 
 
 # ---------------------------------------------------------------- collectors
@@ -544,15 +534,30 @@ def _index(entries):
     return idx
 
 
+_FIND_BY_PREFIX = 256  # at most this many distinct prefixes: locate them with str.find (same results, faster)
+
+
 def _find(idx, text):
+    """Indices of every indexed form occurring in `text`: each candidate position is a prefix occurrence."""
     found = set()
+
+    def at(i, by_len):
+        for n, forms in by_len.items():
+            ks = forms.get(text[i:i + n])
+            if ks:
+                found.update(ks)
+
+    if len(idx) <= _FIND_BY_PREFIX:
+        for pre, by_len in idx.items():
+            i = text.find(pre)
+            while i >= 0:
+                at(i, by_len)
+                i = text.find(pre, i + 1)
+        return found
     for i in range(len(text) - MIN_LEN + 1):
         by_len = idx.get(text[i:i + MIN_LEN])
         if by_len:
-            for n, forms in by_len.items():
-                ks = forms.get(text[i:i + n])
-                if ks:
-                    found |= ks
+            at(i, by_len)
     return found
 
 
@@ -584,12 +589,12 @@ class ValueMatcher:
                 if any(f in text for f in fs) or (cv is not None and cv in ctext)}
 
     def hits(self, text, html=False):
-        """Sorted indices (into self.values) of the values found in `text`. With html=True the rendered view
-        (rendered_text: tags removed, inline elements joined) is matched by the same rules as well."""
+        """Sorted indices (into self.values) of the values found in `text`. With html=True both rendered views
+        (rendered_text: J joined across every tag, S spaced at every tag) are matched by the same rules too."""
         found = self._hits(text, afcore.canon(text))
         if html:
-            view = rendered_text(text)
-            found |= self._hits(view, view)
+            for view in rendered_text(text):
+                found |= self._hits(view, view)
         return sorted(found)
 
 
@@ -616,7 +621,7 @@ def scan(project_root, values, owner_literals=frozenset(), exclude=()):
         except OSError:
             findings.append(Finding("LK0", "error", rel, "file could not be read"))
             continue
-        for k in m.hits(text, html=path.lower().endswith((".html", ".htm"))):
+        for k in m.hits(text, html=path.lower().endswith(HTML_EXTS)):
             findings.append(Finding("LK1", "error", rel, "recorded value #%d (length %d) found"
                                     % (k + 1, len(m.values[k]))))
     return findings

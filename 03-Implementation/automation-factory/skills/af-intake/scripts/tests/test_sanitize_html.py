@@ -39,6 +39,24 @@ PROBE5 = {
     "wbr_join": "<td>Kim Lee</td><select><option>Kim<wbr> Lee</option></select>",
     "custom_join": "<td>Kim Lee</td><select><option>Kim<x-y></x-y> Lee</option></select>",
 }
+# Re-review probes (fix round 5, probe9/probe10): joins across ANY written tag, also inline-level elements
+# outside the old inline list, </br>, and zero-width characters.
+PROBE6 = {
+    "label_in": "<td>KimLee</td><label>Kim<label></label>Lee</label>",
+    "img_in": "<td>KimLee</td><label>Kim<img src='x.png'>Lee</label>",
+    "input_in": "<td>KimLee</td><label>Kim<input type='hidden'>Lee</label>",
+    "button_in": "<td>KimLee</td><label>Kim<button></button>Lee</label>",
+    "del_in": "<td>KimLee</td><label>Kim<del></del>Lee</label>",
+    "b_ctrl": "<td>KimLee</td><label>Kim<b></b>Lee</label>",
+    "end_br": "<td>Kim Lee</td><label>Kim</br>Lee</label>",
+    "br_ctrl": "<td>Kim Lee</td><label>Kim<br>Lee</label>",
+    "btn_del": "<td>KimLee</td><button>Kim<del></del>Lee</button>",
+    "lbl_input_q": "<td>KimLee</td><label for='q'>Kim<input type='hidden'>Lee</label><input id='q'>",
+    "btn_end_br": "<td>Kim Lee</td><button>Kim</br>Lee</button>",
+    "lbl_end_br_q": "<td>Kim Lee</td><label for='q'>Kim</br>Lee</label><input id='q'>",
+    "zero_width": "<td>Kim Lee</td><label>Kim&#8203; Lee</label>",
+    "soft_hyphen": "<td>KimLee</td><button>Kim&shy;Lee</button>",
+}
 # Kept pieces that only form a collected value across an emitted tag: only the final self-check sees it.
 FALLBACK = "<td>Kim&quot;&gt;Lee</td><label title='Kim'>Lee</label><input id='userBox' class='wide'>"
 UNSANITIZABLE = "<td>label&gt;</td><label>Name</label>"
@@ -245,10 +263,21 @@ class AttributeTests(unittest.TestCase):
                 out, counts = sh.sanitize_html(html)
                 self.assertEqual(counts["fallback_strict"], 1)
                 self.assertNotIn("Kim", out)
-                self.assertNotIn("Kim Lee", leak_check.rendered_text(out))
+                self.assertNotIn("Kim Lee", " | ".join(leak_check.rendered_text(out)))
         # inline tags inside a kept label that do not join into a value stay as they were
         self.assertEqual(san("<td>Kim Lee</td><label>User<b></b> ID</label>"),
                          "<td>[text]</td><label>User<b></b> ID</label>")
+
+    def test_probe6_joins_across_any_tag(self):
+        # fix round 5: every probe9/probe10 case; caught by the run parity check or the two-view self-check
+        for name, html in PROBE6.items():
+            with self.subTest(probe=name):
+                out, counts = sh.sanitize_html(html)
+                self.assertGreater(counts["fallback_strict"] + counts["parity_dropped"], 0)
+                self.assertNotIn("Kim", out)
+                j, sp = leak_check.rendered_text(out)
+                self.assertNotIn("KimLee", j)
+                self.assertNotIn("Kim Lee", sp)
 
     def test_self_check_error_when_strict_still_hits(self):
         with self.assertRaises(sh.SanitizeError) as cm:
@@ -376,7 +405,7 @@ class LeakParityTests(unittest.TestCase):
 
     def test_probe4_and_fallback_pass_leak_check(self):
         # fix round 3: joins, class whole value and the strict fallback, end to end through the gate
-        cases = dict(PROBE4, fallback=FALLBACK, **PROBE5)
+        cases = dict(PROBE4, fallback=FALLBACK, **PROBE5, **PROBE6)
         for name, html in cases.items():
             with self.subTest(probe=name):
                 values = self.place(name + ".html", html)

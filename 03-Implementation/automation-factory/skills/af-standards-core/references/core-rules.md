@@ -135,7 +135,7 @@ test-hook names are locator attributes on the journey side (XPath/CSS allowlist,
   page, or when `afcore.canon` of a collected value is a substring of `canon` of the kept string or of its written
   (HTML-escaped) form. A class value is checked token by token and as the whole written value; kept text is
   checked as the joined run up to the next written tag (a dropped comment, script, style or PI does not end it).
-  A final self-check searches the output with the gate's own matching (`leak_check.ValueMatcher`); on a hit the
+  A final self-check searches the output with the gate's own matching (`leak_check.ValueMatcher`, both rendered views included); on a hit the
   page is sanitized strictly (every text `[text]`, only `id/name/type/role` kept, `fallback_strict=1`), and if
   that still hits nothing is written (`SanitizeError`). So a sanitized page always passes the gate run on its raw
   page. `html_inventory.py` applies the same parity check to every strategy it proposes.
@@ -145,10 +145,12 @@ test-hook names are locator attributes on the journey side (XPath/CSS allowlist,
 - Values of ≥ 4 chars (not `true/false/null/none`, nor the sanitizer's marker `[text]`) are searched in every other text file of the project, raw and
   JSON-escaped (ASCII and non-ASCII), HTML/XML-escaped and URL-encoded (`quote`, `quote_plus`), and in canonical
   form: `afcore.canon(value)` (`unquote_plus` and `html.unescape` alternated until stable, at most 6 passes,
-  whitespace collapsed) is searched in `canon(file text)`, computed once per file. For `.html`/`.htm` files the
-  rendered text is matched by the same rules too (`leak_check.rendered_text`: inline elements such as `b`, `span`,
-  `wbr` and unknown/custom tags join with no separator, other elements end a run with a space, `br` is a space,
-  comments/script/style add nothing). Each (file, value) pair is reported once. Raw pages and scanned files are
+  zero-width characters U+200B/U+200C/U+200D/U+2060/U+FEFF and the soft hyphen U+00AD removed, whitespace
+  collapsed) is searched in `canon(file text)`, computed once per file. For `.html`/`.htm`/`.xhtml`/`.mhtml` files
+  two rendered views are matched by the same rules too (`leak_check.rendered_text`): view J joins the text across
+  every tag with no separator, view S puts one space at every tag boundary (`<br>` and `</br>` are tags);
+  comments, script and style add nothing. No tag list is involved, so it over-matches on purpose (fails closed).
+  Each (file, value) pair is reported once. Raw pages and scanned files are
   decoded by their byte-order mark (`leak_check.read_text`: UTF-32/UTF-16, else UTF-8); `sanitize_html.py` and
   `html_inventory.py` read their input the same way. The scan skips
   `target`, `.git`, `raw`, `node_modules`, `.venv`, `__pycache__`.

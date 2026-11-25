@@ -111,17 +111,21 @@ _HEX_RE = re.compile(r"[0-9a-fA-F]{8,}")
 
 
 _CANON_PASSES = 6
+# Invisible characters removed by canon (fix round 5): zero-width space / non-joiner / joiner, word joiner,
+# zero-width no-break space (BOM), soft hyphen.
+_INVISIBLE = {c: None for c in (0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0x00AD)}
 
 
 def canon(s):
     """One canonical form for comparing recorded values with written text (ruling 2026-11-22, fix round 2).
 
     urllib.parse.unquote_plus and html.unescape alternate until the string stops changing (at most 6 passes of
-    the pair), then whitespace runs collapse to one space and the result is stripped.
+    the pair; each pass also removes U+200B, U+200C, U+200D, U+2060, U+FEFF and U+00AD), then whitespace runs
+    collapse to one space and the result is stripped.
     """
-    cur = s if isinstance(s, str) else ""
+    cur = (s if isinstance(s, str) else "").translate(_INVISIBLE)
     for _ in range(_CANON_PASSES):
-        nxt = htmlmod.unescape(urllib.parse.unquote_plus(cur))
+        nxt = htmlmod.unescape(urllib.parse.unquote_plus(cur)).translate(_INVISIBLE)
         if nxt == cur:
             break
         cur = nxt
