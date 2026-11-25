@@ -18,7 +18,8 @@ Collects recorded values (spec section 12) from raw inputs (default <root>/01-Re
   href/src URL values (query/fragment values, dynamic path segments); dynamic id / name / class / data-* tokens.
 Values shorter than 4 chars and true/false/null/none (and sanitize_html's marker [text]) are ignored. Then every
 text file of the project (outside raw/target/.git/node_modules/.venv/__pycache__) is searched for each value, raw or
-JSON/HTML/XML/URL-escaped, and in canonical form (afcore.canon) in canon(file text) (ValueMatcher).
+JSON/HTML/XML/URL-escaped, and in canonical form (afcore.canon) in canon(file text) (ValueMatcher); for .html/.htm
+also in the rendered text (rendered_text: tags removed, inline elements joined). Files are decoded by BOM (read_text).
 Findings name the file and `recorded value #k (length n)`; the value itself is never printed.
 LK0 unreadable input, LK1 leak, LK2 nothing to check against (warn by default, error with --raw), LK3 step
 document invalid so its owner literals were ignored (warn).
@@ -350,6 +351,58 @@ def visible_text(markup):
 
 _visible_text = visible_text
 
+# Rendered view of a page (fix round 4): inline elements join their text with no separator, every other element
+# ends a run with a space, <br> is a space; comments, script and style contribute nothing.
+INLINE_TAGS = frozenset((
+    "a abbr b bdi bdo cite code data dfn em i kbd mark q s samp small span strong sub sup time u var wbr").split())
+# Standard HTML element names; any other (unknown or custom) tag is treated as inline.
+_KNOWN_TAGS = frozenset((
+    "a abbr address area article aside audio b base bdi bdo blockquote body br button canvas caption cite code col "
+    "colgroup data datalist dd del details dfn dialog div dl dt em embed fieldset figcaption figure footer form "
+    "frame frameset h1 h2 h3 h4 h5 h6 head header hgroup hr html i iframe img input ins kbd label legend li link "
+    "main map mark menu meta meter nav noframes noscript object ol optgroup option output p param picture pre "
+    "progress q rp rt ruby s samp script search section select slot small source span strong style sub summary "
+    "sup table tbody td template textarea tfoot th thead time title tr track u ul var video wbr").split())
+
+
+class _RenderParser(PageParser):
+    """PageParser collecting the text a browser shows (see INLINE_TAGS)."""
+
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+
+    def _sep(self, tag):
+        if tag == "br":
+            self.parts.append(" ")
+        elif tag not in INLINE_TAGS and tag not in _SKIP_TEXT and tag in _KNOWN_TAGS:
+            self.parts.append(" ")
+
+    def handle_starttag(self, tag, attrs):
+        super().handle_starttag(tag, attrs)
+        self._sep(tag)
+
+    def handle_startendtag(self, tag, attrs):
+        super().handle_startendtag(tag, attrs)
+        self._sep(tag)
+
+    def handle_endtag(self, tag):
+        super().handle_endtag(tag)
+        if tag != "br":
+            self._sep(tag)
+
+    def handle_data(self, data):
+        if self.current_tag() not in _SKIP_TEXT:
+            self.parts.append(data)
+
+
+def rendered_text(html):
+    """afcore.canon of the text a browser shows for `html` (inline tags joined without a separator)."""
+    p = _RenderParser()
+    p.feed(html or "")
+    p.close()
+    return afcore.canon("".join(p.parts))
+
 
 # ---------------------------------------------------------------- collectors
 
@@ -435,8 +488,7 @@ def collect_recorded_values(raw_dir):
                 out |= collect_from_journey(j)
         else:
             try:
-                with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
-                    page = f.read()
+                page = read_text(path)  # decoded by BOM, like every scanned file
             except OSError:
                 raise RawInputError(path, "read") from None
             out |= collect_from_html(page)
@@ -470,7 +522,7 @@ def search_forms(value):
     return sorted(forms, key=lambda f: (f != value, f))
 
 
-def _read_text(path):
+def read_text(path):
     """Decode a scanned file: UTF-32/UTF-16 by BOM, else UTF-8 (BOM optional); undecodable bytes replaced."""
     with open(path, "rb") as f:
         data = f.read()
@@ -525,13 +577,23 @@ class ValueMatcher:
             self._idx = (_index((f, k) for k, fs in enumerate(self.forms) for f in fs),
                          _index((c, k) for k, c in enumerate(self.canons) if c is not None))
 
-    def hits(self, text):
-        """Sorted indices (into self.values) of the values found in `text`."""
-        ctext = afcore.canon(text)
+    def _hits(self, text, ctext):
         if self._idx is not None:
-            return sorted(_find(self._idx[0], text) | _find(self._idx[1], ctext))
-        return [k for k, (fs, cv) in enumerate(zip(self.forms, self.canons))
-                if any(f in text for f in fs) or (cv is not None and cv in ctext)]
+            return _find(self._idx[0], text) | _find(self._idx[1], ctext)
+        return {k for k, (fs, cv) in enumerate(zip(self.forms, self.canons))
+                if any(f in text for f in fs) or (cv is not None and cv in ctext)}
+
+    def hits(self, text, html=False):
+        """Sorted indices (into self.values) of the values found in `text`. With html=True the rendered view
+        (rendered_text: tags removed, inline elements joined) is matched by the same rules as well."""
+        found = self._hits(text, afcore.canon(text))
+        if html:
+            view = rendered_text(text)
+            found |= self._hits(view, view)
+        return sorted(found)
+
+
+_read_text = read_text
 
 
 def scan(project_root, values, owner_literals=frozenset(), exclude=()):
@@ -550,11 +612,11 @@ def scan(project_root, values, owner_literals=frozenset(), exclude=()):
             continue
         rel = os.path.relpath(path, project_root).replace(os.sep, "/")
         try:
-            text = _read_text(path)
+            text = read_text(path)
         except OSError:
             findings.append(Finding("LK0", "error", rel, "file could not be read"))
             continue
-        for k in m.hits(text):
+        for k in m.hits(text, html=path.lower().endswith((".html", ".htm"))):
             findings.append(Finding("LK1", "error", rel, "recorded value #%d (length %d) found"
                                     % (k + 1, len(m.values[k]))))
     return findings

@@ -21,7 +21,8 @@ Rules (one predicate each, shared with leak_check.py so the gate and the sanitiz
   A class value is checked token by token and as the whole written value; kept text is checked as the joined run
   up to the next written tag (a dropped comment, script, style or PI does not end the run).
 - Final self-check (defence in depth): the output is searched for every collected value with the gate's own
-  matching (leak_check.ValueMatcher: search forms, and canon(value) in canon(output)). On a hit the page is
+  matching (leak_check.ValueMatcher: search forms, and canon(value) in canon(output), also on the rendered text
+  where inline tags join with no separator). On a hit the page is
   sanitized again strictly (every text node [text], only id/name/type/role kept; fallback_strict=1); if that
   still hits, SanitizeError is raised and nothing is written. Only so does the sanitized copy always pass the gate
   run on the raw page.
@@ -250,10 +251,10 @@ def sanitize_html(html):
     taint, matcher = _parity_taint_of(values), leak_check.ValueMatcher(values)
     out, counts = _sanitize(html, taint, False)
     counts["fallback_strict"] = 0
-    if matcher.hits(out):
+    if matcher.hits(out, html=True):
         out, counts = _sanitize(html, taint, True)
         counts["fallback_strict"] = 1
-        n = len(matcher.hits(out))
+        n = len(matcher.hits(out, html=True))
         if n:
             raise SanitizeError(n)
     return out, counts
@@ -276,8 +277,7 @@ def main(argv):
         print("refused: output is the input file %s" % name)
         return 1
     try:
-        with open(args.input, "r", encoding="utf-8-sig", errors="replace") as f:
-            page = f.read()
+        page = leak_check.read_text(args.input)  # decoded by BOM, as the gate reads pages
     except OSError:
         print("input could not be read: %s" % name)
         return 1

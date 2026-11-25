@@ -16,7 +16,7 @@ import html_inventory as hi  # noqa: E402
 import sanitize_html as sh  # noqa: E402
 import leak_check  # noqa: E402
 import afcore  # noqa: E402
-from test_sanitize_html import FALLBACK, PROBE3, PROBE4, UNSANITIZABLE  # noqa: E402
+from test_sanitize_html import FALLBACK, PROBE3, PROBE4, PROBE5, UNSANITIZABLE  # noqa: E402
 
 OWNER_PROBE = "<td>Patient\n    Name</td><td>Referral+Status</td><th>Patient Name</th><th>Referral Status</th>"
 OWNER_LITERALS = {"Patient Name", "Referral Status"}
@@ -271,7 +271,7 @@ class CliTests(unittest.TestCase):
 
     def test_probe4_and_fallback_stdout_passes_gate(self):
         # fix round 3: joined pieces never reach stdout, neither as attributes nor as suggestions
-        for name, raw in dict(PROBE4, fallback=FALLBACK).items():
+        for name, raw in dict(PROBE4, fallback=FALLBACK, **PROBE5).items():
             with self.subTest(probe=name):
                 inv = self._stdout_clean(name, raw)
                 self.assertNotIn("Kim", json.dumps(inv))
@@ -285,6 +285,22 @@ class CliTests(unittest.TestCase):
         self.write("02-Design/step-document.json", json.dumps({"owner_literals": sorted(OWNER_LITERALS)}))
         vals = leak_check.collect_from_html(OWNER_PROBE)
         self.assertEqual(leak_check.scan(self.tmp, vals, owner_literals=OWNER_LITERALS), [])
+
+    def test_cli_reads_utf16_like_the_gate(self):
+        # fix round 4: the page is decoded by BOM through leak_check.read_text
+        p = os.path.join(self.tmp, "01-Resources", "sanitized", "login16.html")
+        os.makedirs(os.path.dirname(p))
+        with open(p, "wb") as f:
+            f.write(sanitized("page_login.html").encode("utf-16"))
+        code, out = self.run_cli(p)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(json.loads(out), hi.inventory(sanitized("page_login.html")))
+        raw = self.write("01-Resources/raw/t.html", "")
+        with open(raw, "wb") as f:
+            f.write(read_fixture("page_table.html").encode("utf-32"))
+        code, out = self.run_cli(raw, "--allow-raw")
+        self.assertEqual(code, 0, out)
+        self.assertIn("elements=12 ", out)
 
     def test_unsanitizable_page_refused(self):
         raw = self.write("01-Resources/raw/u.html", UNSANITIZABLE)

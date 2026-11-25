@@ -33,6 +33,12 @@ PROBE4 = {
     "style_join": "<td>Kim Lee</td><label>Kim<style>p{}</style> Lee</label>",
     "pi_join": "<td>Kim Lee</td><label>Kim<?x?> Lee</label>",
 }
+# Re-review probes (fix round 4): kept pieces joined across a WRITTEN inline tag (a browser shows "Kim Lee").
+PROBE5 = {
+    "b_join": "<td>Kim Lee</td><label>Kim<b></b> Lee</label>",
+    "wbr_join": "<td>Kim Lee</td><select><option>Kim<wbr> Lee</option></select>",
+    "custom_join": "<td>Kim Lee</td><select><option>Kim<x-y></x-y> Lee</option></select>",
+}
 # Kept pieces that only form a collected value across an emitted tag: only the final self-check sees it.
 FALLBACK = "<td>Kim&quot;&gt;Lee</td><label title='Kim'>Lee</label><input id='userBox' class='wide'>"
 UNSANITIZABLE = "<td>label&gt;</td><label>Name</label>"
@@ -232,6 +238,18 @@ class AttributeTests(unittest.TestCase):
         self.assertEqual(set(counts), {"text_replaced", "values_cleared", "scripts_dropped", "parity_dropped",
                                        "fallback_strict"})
 
+    def test_join_across_written_inline_tag_caught_by_self_check(self):
+        # fix round 4: the self-check matches the rendered text (inline tags join with no separator)
+        for name, html in PROBE5.items():
+            with self.subTest(probe=name):
+                out, counts = sh.sanitize_html(html)
+                self.assertEqual(counts["fallback_strict"], 1)
+                self.assertNotIn("Kim", out)
+                self.assertNotIn("Kim Lee", leak_check.rendered_text(out))
+        # inline tags inside a kept label that do not join into a value stay as they were
+        self.assertEqual(san("<td>Kim Lee</td><label>User<b></b> ID</label>"),
+                         "<td>[text]</td><label>User<b></b> ID</label>")
+
     def test_self_check_error_when_strict_still_hits(self):
         with self.assertRaises(sh.SanitizeError) as cm:
             sh.sanitize_html(UNSANITIZABLE)
@@ -358,7 +376,7 @@ class LeakParityTests(unittest.TestCase):
 
     def test_probe4_and_fallback_pass_leak_check(self):
         # fix round 3: joins, class whole value and the strict fallback, end to end through the gate
-        cases = dict(PROBE4, fallback=FALLBACK)
+        cases = dict(PROBE4, fallback=FALLBACK, **PROBE5)
         for name, html in cases.items():
             with self.subTest(probe=name):
                 values = self.place(name + ".html", html)
@@ -431,6 +449,23 @@ class CliTests(unittest.TestCase):
         code, out = self.run_cli(os.path.join(self.tmp, "nope.html"), os.path.join(self.tmp, "o.html"))
         self.assertEqual(code, 1)
         self.assertNotIn(self.tmp, out)
+
+    def test_cli_reads_utf16_like_the_gate(self):
+        # fix round 4: input decoded by BOM through leak_check.read_text (UTF-16 here), output UTF-8
+        src = os.path.join(self.tmp, "raw", "p16.html")
+        dst = os.path.join(self.tmp, "sanitized", "p16.html")
+        os.makedirs(os.path.dirname(src))
+        with open(src, "wb") as f:
+            f.write(read_fixture("page_table.html").encode("utf-16"))
+        code, out = self.run_cli(src, dst)
+        self.assertEqual(code, 0, out)
+        with open(dst, "rb") as f:
+            data = f.read().decode("utf-8")
+        self.assertIn("<h1>Referral Inbox</h1>", data)
+        self.assertEqual(data, sh.sanitize_html(read_fixture("page_table.html"))[0])
+        values = leak_check.collect_recorded_values(os.path.join(self.tmp, "raw"))
+        self.assertIn("Jane Roe", values)
+        self.assertEqual(leak_check.scan(self.tmp, values), [])
 
     def test_cli_self_check_error_writes_nothing(self):
         src = os.path.join(self.tmp, "raw", "p.html")

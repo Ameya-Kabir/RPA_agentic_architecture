@@ -508,6 +508,46 @@ class ProjectTests(unittest.TestCase):
         text = "x typed-00042 y Kim%20Lee z typed%2D00007"
         self.assertEqual(sorted(big.values[k] for k in big.hits(text)), ["Kim Lee", "typed-00007", "typed-00042"])
 
+    def test_html_rendered_text_matched(self):
+        # fix round 4: for .html/.htm, the text a browser shows is matched too (inline tags join with no separator)
+        self.write("a.html", "<label>Kim<b></b> Lee</label>")
+        self.write("b.html", "<option>Kim<wbr> Lee</option>")
+        self.write("c.htm", "<option>Kim<x-y></x-y> Lee</option>")
+        self.write("d.html", "<p>Kim<!-- x --><script>1</script><style>p{}</style> Lee</p>")
+        self.write("e.txt", "<label>Kim<b></b> Lee</label>")  # not HTML: no rendered view
+        self.write("f.html", "<p>Kim<br>Lee</p>")              # br renders as a space
+        fs = leak_check.scan(self.root, {"Kim Lee"})
+        self.assertEqual(sorted(f.path for f in fs), ["a.html", "b.html", "c.htm", "d.html", "f.html"])
+        # owner literals exempt in the rendered view as well
+        self.assertEqual(leak_check.scan(self.root, {"Kim Lee"}, owner_literals={"Kim Lee"}), [])
+
+    def test_html_block_boundary_is_a_space(self):
+        # Negative control. A block boundary ends a run with a space, so cells never fuse into one word:
+        # "KimLee" is not found across <td>s but is found across inline <b>s. A value that itself contains a
+        # space ("Kim Lee") IS found across adjacent cells: the browser shows the two words side by side, so the
+        # gate fails closed there. (Values the gate collects from a page are per text node, so a page of separate
+        # cells "Kim" / "Lee" yields only those, which are shorter than MIN_LEN and never collected.)
+        self.write("cells.html", "<table><tr><td>Kim</td><td>Lee</td></tr></table>")
+        self.write("inline.html", "<p><b>Kim</b><b>Lee</b></p>")
+        self.assertEqual([f.path for f in leak_check.scan(self.root, {"KimLee"})], ["inline.html"])
+        self.assertEqual(sorted(f.path for f in leak_check.scan(self.root, {"Kim Lee"})), ["cells.html"])
+        self.assertEqual(leak_check.collect_from_html("<table><tr><td>Kim</td><td>Lee</td></tr></table>"), set())
+
+    def test_rendered_text(self):
+        r = leak_check.rendered_text
+        self.assertEqual(r("<label>Kim<b></b> Lee</label>"), "Kim Lee")
+        self.assertEqual(r("<div>Kim</div><div>Lee</div>"), "Kim Lee")
+        self.assertEqual(r("<span>Ki</span><em>m</em><my-tag>Lee</my-tag>"), "KimLee")
+        self.assertEqual(r("<p>a<script>var x=1</script><style>.y{}</style><!-- c -->b</p>"), "ab")
+        self.assertEqual(r("<td>Tom &amp;amp; Co</td>"), "Tom & Co")
+
+    def test_raw_utf16_page_collected(self):
+        # fix round 4: raw pages are decoded by BOM like scanned files (read_text)
+        with open(self.p("01-Resources/raw/p16.html"), "wb") as f:
+            f.write("<td>Quinn Vale</td>".encode("utf-16"))
+        self.assertIn("Quinn Vale", leak_check.collect_recorded_values(self.p("01-Resources/raw")))
+        self.assertEqual(leak_check.read_text(self.p("01-Resources/raw/p16.html")), "<td>Quinn Vale</td>")
+
     def test_canonical_value_shorter_than_min_len_ignored(self):
         # a value whose canonical form is too short must not match everything
         self.write("a.txt", "plain text with spaces")

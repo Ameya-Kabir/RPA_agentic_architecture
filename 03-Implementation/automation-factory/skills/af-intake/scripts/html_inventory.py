@@ -272,8 +272,7 @@ def main(argv):
         print("--stepdoc and --module go together")
         return 1
     try:
-        with open(args.html, "r", encoding="utf-8-sig", errors="replace") as f:
-            page = f.read()
+        page = leak_check.read_text(args.html)  # decoded by BOM, as the gate reads pages
     except OSError:
         print("input could not be read: %s" % name)
         return 1

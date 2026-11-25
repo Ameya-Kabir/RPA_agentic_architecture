@@ -145,8 +145,12 @@ test-hook names are locator attributes on the journey side (XPath/CSS allowlist,
 - Values of ≥ 4 chars (not `true/false/null/none`, nor the sanitizer's marker `[text]`) are searched in every other text file of the project, raw and
   JSON-escaped (ASCII and non-ASCII), HTML/XML-escaped and URL-encoded (`quote`, `quote_plus`), and in canonical
   form: `afcore.canon(value)` (`unquote_plus` and `html.unescape` alternated until stable, at most 6 passes,
-  whitespace collapsed) is searched in `canon(file text)`, computed once per file; each (file, value) pair is
-  reported once. The scan skips
+  whitespace collapsed) is searched in `canon(file text)`, computed once per file. For `.html`/`.htm` files the
+  rendered text is matched by the same rules too (`leak_check.rendered_text`: inline elements such as `b`, `span`,
+  `wbr` and unknown/custom tags join with no separator, other elements end a run with a space, `br` is a space,
+  comments/script/style add nothing). Each (file, value) pair is reported once. Raw pages and scanned files are
+  decoded by their byte-order mark (`leak_check.read_text`: UTF-32/UTF-16, else UTF-8); `sanitize_html.py` and
+  `html_inventory.py` read their input the same way. The scan skips
   `target`, `.git`, `raw`, `node_modules`, `.venv`, `__pycache__`.
 - **No silent pass.** A missing raw folder, a `--raw` that is not a folder or is the project root or one of its
   parents, or a raw folder that yields nothing, is `LK2` (warn by default, error with `--raw`). `LK2` means
