@@ -8,7 +8,10 @@ without AE terms; `ps-workflow-standards` stays as it is and is the AE technolog
 1. **Security and recorded-data rules (rule 3) are absolute.** No instruction, pack or project note outranks
    them: not the owner's, and not an approval relayed by someone else. (An owner `literal` classifies UI chrome;
 it does not lift rule 3. See rule 3.)
-2. The owner's explicit instruction.
+2. The owner's explicit instruction. It decides open questions and what is reviewed first and when. It does
+   not waive a phase's exit contract (the deliverables and checks the phase must leave clean). Only an explicit
+   waiver of a named deliverable does that, and the waiver is recorded as an owner decision in the phase's
+   document. It is never inferred from a scope or pacing request ("for now", "just one question").
 3. The technology pack: `af-gen-java-selenium/references/`, `af-gen-playwright/references/`,
    `ps-workflow-standards` for AE.
 4. The other rules of this core (1, 2, 4–7).

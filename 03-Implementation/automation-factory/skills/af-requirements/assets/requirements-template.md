@@ -30,7 +30,8 @@ Out:
 ## 4. Assumptions
 
 <!-- Intake's ASM- ids first, same id and meaning (Reason: "intake, <step id>"); new ids continue above the
-     highest. Only what the evidence implies (timeouts, encoding) - never a business or UI rule. -->
+     highest. Only what the evidence implies (page-load timeouts, waits) - never a business or UI rule, never
+     output format or encoding (a gap). A fact sits in exactly one of sections 3 and 4. -->
 
 | ID | Assumption | Reason |
 |---|---|---|

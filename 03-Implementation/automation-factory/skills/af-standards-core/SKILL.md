@@ -18,7 +18,10 @@ checker scripts run on every change, so the reply states what the checks found, 
 ## Precedence
 
 1. **Security and recorded-data rules (rule 3) are absolute.** Nothing below outranks them.
-2. The owner's explicit instruction.
+2. The owner's explicit instruction. It decides open questions and what is reviewed first and when. It does
+   not waive a phase's exit contract (the deliverables and checks the phase must leave clean). Only an explicit
+   waiver of a named deliverable does that, and the waiver is recorded as an owner decision in the phase's
+   document. It is never inferred from a scope or pacing request ("for now", "just one question").
 3. The technology pack (Java pack, Playwright pack, `ps-workflow-standards` for AE).
 4. The other rules of this core.
 5. Project knowledge (`kb.domain_skills`, `02-Design/kb/`), for *rules*. For *facts* (portal behaviour,

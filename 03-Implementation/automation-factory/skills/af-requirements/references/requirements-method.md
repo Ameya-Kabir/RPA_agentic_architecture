@@ -76,10 +76,13 @@ or the step doc already states the answer.
 | The fact is… | It goes to |
 |---|---|
 | stated by the BRD or by the owner in their own words | REQ (`Source` names it) |
-| implied by the evidence itself, cheap to be wrong about and caught by a test: a page-load timeout, CSV encoding, a wait | ASM (`Reason` names the evidence) |
+| implied by the evidence itself, cheap to be wrong about and caught by a test: a page-load timeout, a wait | ASM (`Reason` names the evidence) |
 | a business or UI rule nobody with authority has stated | GAP plus `Q-` |
 | proposed by a teammate, a domain note, experience, or "every grid works like that" | GAP, with the proposal attributed in `Proposed answer`, plus a **blocking** `Q-` quoting it |
-| answered later by the owner | the GAP's answer becomes a REQ or an ASM marked "owner confirmed <date>"; the GAP row says "answered: see REQ-nnn" |
+| answered later by the owner | a business or UI rule becomes a REQ with `Source: owner, <date>` (only an evidence-type fact may be an ASM); the GAP row says "answered: see REQ-nnn" |
+
+**A fact sits in exactly one of §3 or §4.** If you raise it as a GAP, do not also assume it. If you assume it,
+it is not a GAP. Output format and encoding depend on who consumes the file, so they are a G4 gap, never an ASM.
 
 An ASM is something the bot assumes and nobody asks about again. That is why a non-owner's rule may never be
 one, however sensible: the owner never sees it as a question. "ASM-0nn: paging stops when the next-page button is disabled
@@ -166,7 +169,8 @@ them all ("one message now saves several round trips; most need a one-word answe
 
 ## 10. After the owner's yes
 
-1. Record each answer. A GAP becomes a REQ or a confirmed ASM; the question is marked answered.
+1. Record each answer. An owner-confirmed business or UI rule becomes a REQ with `Source: owner, <date>`; only an
+   evidence-type fact may be an ASM. The question is marked answered.
 2. A case the owner accepted becomes `approved`; one the owner rejected is removed or changed and goes back to
    `draft`.
 3. Set the step doc's `meta.status` to `reviewed`, re-render it, and re-run the validators, `trace_check` (`TR3`

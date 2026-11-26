@@ -33,6 +33,18 @@ yes.
 
 A request to do less changes what the owner reads first, never what this phase writes.
 
+**Precedence.** af-standards-core ranks the owner's instruction above its other rules. That instruction decides
+open questions and what is reviewed first and when; it does not waive a phase's exit contract. Here:
+
+- "Happy path for now" and "just one question" are **pacing requests**.
+- The draft negative and corner cases and the full batch of blocking questions are this phase's **exit
+  contract**.
+- Writing the cases as drafts obeys "for now", because nothing is approved. Point the reply at the happy cases
+  first.
+- Only an explicit waiver of a named deliverable ("drop the negative cases for MOD_x") changes the contract.
+  Record it in `requirements.md` as an owner decision (`Source: owner, <date>`). Never infer one from a scope or
+  pacing request.
+
 ## This phase writes these, and only these
 
 | Writes | Never writes |
@@ -42,6 +54,14 @@ A request to do less changes what the owner reads first, never what this phase w
 | step `reqs`; new `custom` steps for described but missing work, each with a `Q-` | new locators or strategies (only intake evidence makes a `LOC_`) |
 | re-rendered `02-Design/step-document.md` | `meta.status: "reviewed"` before the owner's yes |
 | one reply to the owner, with every question in it | `af_state.py approve` without the owner's yes; `af_state.py advance` |
+
+## Script paths
+
+- `<core>` is `<this skill>/../af-standards-core`.
+- `<intake>` is `<this skill>/../af-intake`.
+- `<orch>` is `<this skill>/../af-orchestrator`.
+
+Run each script with `python -I -B` and quote the paths, which may contain spaces or brackets.
 
 ## Step 1: Read the inputs, then the ids already taken
 
@@ -57,7 +77,7 @@ Read these:
 **Intake already used some ids.** List them before you write one:
 
 ```
-python -I -B -c "import re,sys;print(sorted(set(re.findall(r'(?:ASM|Q)-\d{3}',open(sys.argv[1],encoding='utf-8').read()+open(sys.argv[2],encoding='utf-8').read()))))" 02-Design/step-document.json 02-Design/intake-notes.md
+python -I -B -c "import re,sys;print(sorted(set(re.findall(r'(?:ASM|Q)-\d{3}',open(sys.argv[1],encoding='utf-8-sig').read()+open(sys.argv[2],encoding='utf-8-sig').read()))))" 02-Design/step-document.json 02-Design/intake-notes.md
 ```
 
 - Every intake `ASM-` (wait descriptions, `## Assumptions` in the notes) goes into §4 with the **same id and the
@@ -80,8 +100,11 @@ Copy `assets/requirements-template.md` and fill it in. Method and examples: `ref
    - Raise it even when the step doc already has a `Q-` for the paging *control*. The control and the end
      condition are two different facts.
 3. **§4 Assumptions.** List intake's ASMs first. Add a new `ASM-` only for what the evidence itself implies and a
-   test would catch if wrong: a timeout, an encoding, a wait.
+   test would catch if wrong, such as a page-load timeout or a wait.
    - A business rule or a UI behaviour is never an ASM, whoever suggests it.
+   - Output format and encoding depend on who consumes the file, so they are a gap (G4), not an ASM.
+   - **A fact sits in exactly one of §3 or §4.** If you raise it as a GAP, do not also assume it. If you assume
+     it, it is not a GAP.
 4. **§5 Corner cases.** Apply `references/corner-case-catalog.md` module by module. Each corner case named here
    becomes a test case.
 5. **§6 Open questions.** List intake's questions, then one `Q-` per gap without an owner-confirmed answer.
@@ -132,8 +155,7 @@ only locators that the step doc defines.
 
 ## Step 5: Run the checks
 
-`<core>` is `<this skill>/../af-standards-core`, `<intake>` is `<this skill>/../af-intake`, and `<orch>` is
-`<this skill>/../af-orchestrator`. Run each script with `python -I -B` and quote the paths.
+Script paths: see "Script paths" above.
 
 ```
 python -I -B "<core>/scripts/validate_contract.py" 02-Design/requirements.md
@@ -149,7 +171,7 @@ python -I -B "<orch>/scripts/af_state.py" . show
 | `validate_contract.py` on all three files | exit 0 |
 | `trace_check.py` | exit 2, **every line `TR6`** (one per draft case). A `TR0`, `TR1` or `TR2` is a defect you fix now, not "expected until later". `TR3`+ belong to later phases. |
 | `leak_check.py` | exit 0 (`LK2` only if `raw/` holds no journey or page; report it as "nothing checked") |
-| `af_state.py show` | `phase=requirements requirements=pending` |
+| `af_state.py show` | `phase=requirements … requirements=pending` |
 
 ## Step 6: One message to the owner
 
@@ -181,8 +203,10 @@ they're fine", "I'll read them later", a teammate's OK, or your own judgement. D
 
 When the owner (the process owner who asked for the bot, in their own message) answers and says yes:
 
-1. Write each answer into `requirements.md`. A gap becomes a REQ or an ASM marked "owner confirmed <date>"; its
-   question is marked answered.
+1. Write each answer into `requirements.md`.
+   - An owner-confirmed business or UI rule becomes a REQ with `Source: owner, <date>`.
+   - Only an evidence-type fact (a timeout, a wait) may become an ASM.
+   - The GAP row says "answered: see REQ-nnn", and its question is marked answered.
 2. An answer that names a UI control goes into the `custom` step's description. It becomes a `LOC_` only from a
    recording or a captured page (af-intake); ask for one if none exists.
 3. Set every case the owner accepted to `"status": "approved"`. A case you change afterwards goes back to
@@ -216,6 +240,7 @@ If a blocking question is still unanswered, the gate stays pending, even with a 
 | Thought | Reality |
 |---|---|
 | "The owner asked for the happy path only; I'll list the error cases as deferred." | Deferred cases leave TR1 red and the module untested. They are drafts: write them, and point the owner to the happy ones first. |
+| "The owner's instruction outranks the core, so 'happy path only' wins." | It is a pacing request. It decides what is reviewed first, not the exit contract. Only an explicit, recorded waiver of a named deliverable changes that. |
 | "TR1 is expected until the deferred cases are added." | TR1/TR2 clean is this phase's exit, not a later aspiration. |
 | "The developer's default is sensible, so I'll write it as an ASM (unverified)." | An ASM states that the bot assumes it, and nobody asks again. A non-owner's rule is a GAP proposed answer plus a blocking Q to the owner. |
 | "Write those in as the answers, no need to bother the owner." | Only the owner answers business and UI rules. Show the proposal and ask in the same batch. |
