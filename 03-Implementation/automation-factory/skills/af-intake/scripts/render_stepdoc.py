@@ -41,30 +41,36 @@ def _pairs(items):
 
 def _target(step, locators):
     lid = _s(step.get("locator"))
-    if lid:
-        loc = locators.get(lid)
-        return (_s(loc.get("description")) if isinstance(loc, dict) else "") or lid
-    action = step.get("action")
-    if action == "call":
-        return _s(step.get("module"))
-    if action == "decision":
-        return _s(step.get("condition"))
-    if action == "loop":
-        return " \u2192 ".join(x for x in (_s(step.get("over")), _s(step.get("body"))) if x)
-    if action == "wait":
-        return _s(step.get("condition"))
-    return _s(step.get("description"))
+    if not lid:
+        return ""
+    loc = locators.get(lid)
+    return (_s(loc.get("description")) if isinstance(loc, dict) else "") or lid
 
 
 def _value(step):
+    """Every per-action detail the contract defines, whether or not the step has a locator."""
     parts = [_s(step.get("value"))] if step.get("value") is not None else []
-    if step.get("output"):
-        parts.append("\u2192 ${%s}" % _s(step["output"]))
-    if step.get("timeout_s") is not None:
-        parts.append("timeout %ss" % _s(step["timeout_s"]))
+    if step.get("module"):
+        parts.append("call " + _s(step["module"]))
+    if step.get("condition"):
+        parts.append("if " + _s(step["condition"]))
+    if step.get("over"):
+        parts.append("over " + _s(step["over"]))
+    if step.get("body"):
+        parts.append("body " + _s(step["body"]))
     if step.get("max") is not None:
         parts.append("max %s" % _s(step["max"]))
+    if step.get("timeout_s") is not None:
+        parts.append("timeout %ss" % _s(step["timeout_s"]))
+    if step.get("output"):
+        parts.append("→ ${%s}" % _s(step["output"]))
+    if step.get("description"):
+        parts.append(_s(step["description"]))
     return " ".join(p for p in parts if p)
+
+
+def _line(v):
+    return " ".join(_s(v).split())
 
 
 def render(doc):
@@ -73,11 +79,11 @@ def render(doc):
     locators = doc.get("locators") if isinstance(doc.get("locators"), dict) else {}
     modules = _dicts(doc.get("modules"))
     names = {_s(m.get("id")): _s(m.get("name")) for m in modules}
-    L = ["# %s %s Step Document" % (_s(proc.get("name")) or "Untitled", DASH), "", BANNER, ""]
+    L = ["# %s %s Step Document" % (_line(proc.get("name")) or "Untitled", DASH), "", BANNER, ""]
     if proc.get("purpose"):
-        L += ["**Purpose:** " + " ".join(_s(proc["purpose"]).split()), ""]
+        L += ["**Purpose:** " + _line(proc["purpose"]), ""]
     if proc.get("trigger"):
-        L += ["**Trigger:** " + " ".join(_s(proc["trigger"]).split()), ""]
+        L += ["**Trigger:** " + _line(proc["trigger"]), ""]
     L += ["## Parameters", ""]
     params = _dicts(proc.get("parameters"))
     L += _table(["Name", "Type", "Required", "Description"],
@@ -93,7 +99,7 @@ def render(doc):
     L += ["%d. %s%s" % (i, _cell(m), (" " + DASH + " " + _cell(names[_s(m)])) if names.get(_s(m)) else "")
           for i, m in enumerate(flow, 1)] or ["None."]
     for m in modules:
-        L += ["", "## %s %s %s" % (_s(m.get("id")), DASH, _s(m.get("name"))), ""]
+        L += ["", "## %s %s %s" % (_line(m.get("id")), DASH, _line(m.get("name"))), ""]
         if m.get("description"):
             L += [" ".join(_s(m["description"]).split()), ""]
         L += _table(["Step", "Action", "Target", "Value / Output", "Reqs"],
@@ -125,9 +131,13 @@ def main(argv=None):
         print("R1 error %s: step document is not valid JSON" % os.path.basename(src))
         return 1
     text = render(doc)
-    os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True)
-    with open(dst, "w", encoding="utf-8", newline="\n") as f:
-        f.write(text)
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True)
+        with open(dst, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+    except OSError:
+        print("R1 error %s: output could not be written" % os.path.basename(dst))
+        return 1
     print("rendered %s (%d lines)" % (os.path.basename(dst), text.count("\n")))
     return 0
 

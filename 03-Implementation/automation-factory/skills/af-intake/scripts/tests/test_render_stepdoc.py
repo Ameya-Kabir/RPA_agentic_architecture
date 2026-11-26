@@ -81,6 +81,29 @@ class RenderTests(unittest.TestCase):
         self.assertIn(r"a\|b c", row)
         loc = next(l for l in md.splitlines() if l.startswith("| LOC_a"))
         self.assertEqual(loc.replace(r"\|", "").count("|"), 4)
+    def _row(self, step):
+        d = doc()
+        d["modules"][1]["steps"] = [step]
+        md = render_stepdoc.render(d)
+        return next(l for l in md.splitlines() if l.startswith("| " + step["id"]))
+
+    def test_wait_keeps_condition_with_and_without_locator(self):
+        for loc in ({}, {"locator": "LOC_a"}):
+            row = self._row(dict({"id": "MOD_read.S010", "action": "wait", "condition": "visible:LOC_b",
+                                  "timeout_s": 30, "reqs": []}, **loc))
+            self.assertIn("visible:LOC_b", row)
+            self.assertIn("timeout 30s", row)
+
+    def test_decision_loop_call_keep_details_with_locator(self):
+        row = self._row({"id": "MOD_read.S010", "action": "decision", "locator": "LOC_a",
+                         "condition": "present:LOC_b", "reqs": []})
+        self.assertIn("present:LOC_b", row)
+        self.assertIn(r"A \| button", row)
+        row = self._row({"id": "MOD_read.S010", "action": "loop", "locator": "LOC_a", "over": "rows:LOC_b",
+                         "body": "MOD_login", "max": 5, "reqs": []})
+        for w in ("rows:LOC_b", "MOD_login", "max 5"):
+            self.assertIn(w, row)
+
     def test_deterministic_and_tolerant(self):
         self.assertEqual(render_stepdoc.render(doc()), render_stepdoc.render(doc()))
         md = render_stepdoc.render({"schema": "af-stepdoc/1"})
@@ -114,6 +137,14 @@ class CliTests(unittest.TestCase):
         for word in ("portal_url", "Login page", "B field"):
             self.assertNotIn(word, out)
         self.assertLess(len(out), 200)
+
+    def test_unwritable_output_is_error_line(self):
+        src = os.path.join(self.tmp, "s.json")
+        with open(src, "w", encoding="utf-8") as f:
+            json.dump(doc(), f)
+        code, out = self.run_cli(src, self.tmp)  # a directory cannot be written as a file
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r"^R1 error ")
 
     def test_bad_input_error_line_writes_nothing(self):
         src, dst = os.path.join(self.tmp, "bad.json"), os.path.join(self.tmp, "x.md")
