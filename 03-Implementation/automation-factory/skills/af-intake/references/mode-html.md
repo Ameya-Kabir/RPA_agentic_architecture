@@ -18,7 +18,8 @@ python -I -B "<intake>/scripts/sanitize_html.py" 01-Resources/raw/<page>.html 01
 - What it changes: other text becomes `[text]`; `href`/`src`/`value` are cleared. Its self-check refuses to
   write anything that still matches the gate.
 - Output is counts only. Exit 1 means nothing was written; report it, never hand-edit a page instead.
-- Never open the raw page in your reply or notes. The inventory reads the sanitized copy for you.
+- Never open the raw page (Read, `cat`, an editor): what you read lands in the stored transcript. Use the
+  sanitizer's counts, `html_inventory.py --allow-raw` (counts only), and the inventory of the sanitized copy.
 
 ## 2. One document per frame
 

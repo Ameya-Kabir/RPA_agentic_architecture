@@ -65,6 +65,10 @@ Modes combine into **one** Step Document per project. Order: journeys (they crea
 then html (it checks or proposes locators), then brd and stepdoc (they merge process facts and add the steps
 that were not recorded). `references/sanitizing.md` covers what may be read and written, and where.
 
+**Never open a raw journey or page** (Read, `cat`, an editor): whatever you read lands in the stored transcript.
+Use the scripts' counts, the converter's notes, `html_inventory.py --allow-raw` (counts only), or the
+structure-only probe in `references/sanitizing.md`. A BRD or owner step document may be read.
+
 If `af-state.json → kb.domain_skills` names a domain skill, read its UI reference. Use it **only as locator
 hints**: to pick the most stable recorded strategy, to name things, or to word a `Q-` ("the domain notes
 suggest a select named `<x>`; is that the control?"). A hint alone never becomes a `LOC_`.
@@ -76,7 +80,8 @@ suggest a select named `<x>`; is that the control?"). A hint alone never becomes
 never content.
 
 ```
-# journey (all journeys of the project in ONE run, in run order; journeys.json is read from their folder)
+# journey, first intake: all journeys in ONE run, in run order (journeys.json is read from their folder)
+# later journeys: pass ONLY the new ones and add --merge, then do the dedup pass (Later journeys)
 python -I -B "<intake>/scripts/journey_to_stepdoc.py" 01-Resources/raw/<A>.json 01-Resources/raw/<B>.json \
     [--manifest 01-Resources/raw/journeys.json] --project <Project> \
     --out 02-Design/step-document.json --notes 02-Design/intake-notes.md      [--merge] [--force]
@@ -97,12 +102,12 @@ python -I -B "<core>/scripts/leak_check.py" <project_root>
 | `journey_to_stepdoc.py` | 0 written. `J0` bad input, `J1` unreadable or ambiguous output or manifest, `J2` reviewed doc (needs `--force`, owner's OK), `J3` generated doc invalid, `J4` self-check found a recorded value (nothing written). Without `--merge` it **overwrites** the doc, hand edits included. |
 | `sanitize_html.py` | 0 written; 1 refused (self-check). |
 | `html_inventory.py` | inventory JSON (sanitized attributes only). With `--stepdoc`: `HL0` error, `HL1` warn (no strategy matches), `HL2` info (cannot check). |
-| `render_stepdoc.py` | 0 written; `R0` unreadable input. |
+| `render_stepdoc.py` | 0 written; `R1` input unreadable or output not written; `R0` usage error. |
 
 ## Step 3: Complete the draft (every mode)
 
 1. **Name modules for their job** (core rule 1). The converter names a module after its file stem
-   (`MOD_login_to_<x>`) and describes it as `recorded journey <file>`; both are placeholders.
+   (`MOD_<file stem>`) and describes it as `recorded journey <file>`; both are placeholders.
    - After overlap removal, the `call` already holds one job. Rename the module for what remains
      (`MOD_<job>`), give it a readable `name` and a one-sentence `description` of the job.
    - Split a module that still does two jobs. For example, list navigation plus per-row capture becomes a
@@ -123,7 +128,8 @@ python -I -B "<core>/scripts/leak_check.py" <project_root>
    - The wait's `description` starts with its assumption id: `"ASM-001: <page> loads after <click>; 30 s
      assumed"`.
    - List each one in `intake-notes.md` under `## Assumptions` (`| ID | Step | Assumption |`).
-   - Use the next free `ASM-nnn`. Details: `references/mode-journey.md`.
+   - Use the next free `ASM-nnn`. Details: `references/mode-journey.md`. Intake's `ASM-` ids are kept;
+     af-requirements carries them into `requirements.md` §4 and continues the numbering.
 5. **Questions.** Give new questions the next free `Q-nnn` in `open_questions` and add them to the notes'
    question table. Mark one `blocking` when the bot cannot run without the answer.
 6. **Notes.** Append to `intake-notes.md`, never rewriting the converter's counts:
@@ -131,7 +137,24 @@ python -I -B "<core>/scripts/leak_check.py" <project_root>
    - `## Process facts` (each BRD fact and where it went)
    - `## Assumptions`
 7. **Render, then run the gates.** Render after the last edit. Run `validate_contract.py` until it exits 0, then
-   `leak_check.py` until it exits 0. A failure is fixed, not reported as done.
+   `leak_check.py`. With journeys or pages in `raw/` it must exit 0. A failure is fixed, not reported as done.
+   With only a BRD or step document in `raw/`, `LK2` (exit 2) is expected: the gate collects values only from
+   journeys and pages. Report it as "nothing checked" (core rule 7), never as a pass.
+
+## Later journeys (the draft exists)
+
+The converter builds only from the journeys on its command line. With `--merge` it cannot see that a new
+journey repeats an existing module, and it adds a second `navigate`. So:
+
+1. Run `journey_to_stepdoc.py` with **only the new journeys** and `--merge` (never all of them again: your
+   renamed modules would come back under their file-stem ids).
+2. Compare each added module with the existing ones, step by step (action plus locator strategies).
+3. Replace every run of steps it shares with an existing module by `call MOD_<existing>`.
+4. Drop the extra leading `navigate ${portal_url}` the converter put into the added module.
+5. Reuse existing locators and parameters instead of the converter's duplicates (`_2` names, same
+   strategies), changing every reference, and delete the duplicates.
+6. Rename, describe and add waits as in Step 3; record the merge in the notes (`## Renamed`, `## Merged`).
+7. Then the finish checklist.
 
 ## Finish checklist (all before replying)
 
@@ -146,7 +169,8 @@ python -I -B "<core>/scripts/leak_check.py" <project_root>
 - [ ] A `wait` (`condition`, `timeout_s`, `ASM-` in its description and in the notes) follows every page load.
 - [ ] `step-document.md` is rendered from the final JSON. `intake-notes.md` holds the converter's counts plus
       your sections.
-- [ ] `validate_contract.py` exits 0, and `leak_check.py` exits 0 (`LK2` means `raw/` is empty: fix step 1).
+- [ ] `validate_contract.py` exits 0. `leak_check.py` exits 0 when `raw/` holds journeys or pages. With only a
+      BRD or step document, `LK2` is reported as "nothing checked". With journeys dropped but `LK2`, fix step 1.
 - [ ] No `requirements.md`, `test-cases.json` or `REQ-`/`TC-` ids. Phase still `intake`.
 - [ ] Reply:
   - what moved where
@@ -171,3 +195,4 @@ python -I -B "<core>/scripts/leak_check.py" <project_root>
 | "Waits are an implementation detail." | Page loads are where bots break. Add a `wait` and mark the timeout as an `ASM-`. |
 | "They said the recordings are a test account, so no scrubbing needed." | af-standards-core rule 3 has no test-account exception. |
 | "I'll re-run the converter to pick up my edits." | Without `--merge` it overwrites your edits. Run it once with all journeys, then edit. |
+| "Merged the new journey, so it's done." | `--merge` finds no overlap with existing modules. Do the dedup pass (Later journeys), then Step 3. |

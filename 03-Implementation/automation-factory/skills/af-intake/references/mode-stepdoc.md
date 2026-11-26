@@ -48,4 +48,5 @@ each one landed.
 ## 4. Finish
 
 Complete the draft as SKILL.md Step 3 says: names, process facts, waits, questions. Then render,
-`validate_contract.py` and `leak_check.py`.
+`validate_contract.py` and `leak_check.py`. With only a step document in `raw/` (no journey or page),
+`leak_check.py` exits 2 (`LK2`): report it as "nothing checked", never as a pass (`sanitizing.md`, Gates).

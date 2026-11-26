@@ -75,7 +75,9 @@ Write the Step Document by hand:
 - A `Q-` asking for recordings or captures of each screen.
 - `navigate ${portal_url}` may be the first step, with no locator needed.
 
-Validate, render and leak-check as always.
+Validate and render as always. `leak_check.py` collects nothing from a BRD (it reads only journeys and
+pages), so with no journey or page in `raw/` it exits 2 (`LK2`). That is expected; report it as "nothing
+checked", never as a pass (`sanitizing.md`, Gates).
 
 ## 5. Not intake
 

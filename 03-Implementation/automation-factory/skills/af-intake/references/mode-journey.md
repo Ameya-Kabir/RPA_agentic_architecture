@@ -3,20 +3,35 @@
 A journey is the recorder's JSON: an object (or a one-element list holding one) with an `actions` list. Each
 event has `eventType` (`Web Click`, `Web Set Value`, `Web Get Value`, …), locator fields (`id`, `name`,
 `cssSelector`, `xPath`, `absXPath`, `allPossibleXPaths`), frame fields (`iframeXPath`, `iframeIndices`) and
-recorded data (`value`, `stepName`, `linkText`, `URL`). Treat the whole file as recorded data. The converter
-reads it so that you do not have to copy anything from it.
+recorded data (`value`, `stepName`, `linkText`, `URL`). Treat the whole file as recorded data and **never open
+it** (Read, `cat`, an editor): what you read lands in the stored transcript. The converter reads it for you;
+its notes and counts, and the structure-only probe in `sanitizing.md`, tell you what is in it.
 
 ## 1. Order and manifest (spec 6.1)
 
-- All journeys of a project go into **one** run of `journey_to_stepdoc.py`: one Step Document per project.
+- At the first intake, all journeys of a project go into **one** run of `journey_to_stepdoc.py`: one Step
+  Document per project, with overlaps found across all of them.
 - The run order comes from `01-Resources/raw/journeys.json` (`{"order": [{"file": "A.json", "module":
   "MOD_x"}, …]}`, module names optional). Without a manifest it is the order of the command line, and the
   converter adds a non-blocking `Q-` asking the owner to confirm it. Keep that question.
 - Pass the manifest with `--manifest`, or leave it next to the journeys, where it is read automatically. A
   `journeys.json` passed as a journey is ignored.
-- New journeys for an existing draft: `--merge` adds the modules whose id is new and keeps everything else. A
-  run without `--merge` replaces the document, your hand edits included. `--force` is needed only for a
+- A run without `--merge` replaces the document, your hand edits included. `--force` is needed only for a
   `reviewed` document, and only with the owner's OK.
+- **New journeys for an existing draft.** The converter builds only from the journeys on its command line, so
+  `--merge` finds no overlap with the modules already in the document. Passing all journeys again does not
+  help either: your renamed modules come back under their file-stem ids as "new". So:
+  1. Run with `--merge` and **only the new journeys**.
+  2. Compare each added module with every existing module, step by step (action plus locator `frames` and
+     `strategies`, `${…}` names ignored).
+  3. Replace every run of steps an added module shares with an existing module by one
+     `{"action": "call", "module": "MOD_<existing>"}`.
+  4. Drop the extra leading `navigate ${portal_url}` the converter inserted into the first added module.
+  5. Where the converter made a duplicate locator or parameter (a `_2` name, the same strategies), point every
+     reference at the existing one and delete the duplicate.
+  6. Rename, describe and add waits as for a first intake (sections 2–4), and renumber.
+  7. Append `## Merged` to the notes (journey, modules added, steps replaced by calls), then the SKILL.md
+     finish checklist.
 
 ## 2. What the converter does (and what it leaves to you)
 
@@ -42,6 +57,8 @@ It leaves these placeholders, which you replace (SKILL.md Step 3):
 | Placeholder | Replace with |
 |---|---|
 | module id `MOD_<file stem>` | `MOD_<job>`: what the module does after its `call`s, e.g. `MOD_login`, `MOD_open_list`, `MOD_capture_row` |
+| module id `MOD_journey_<n>` (the file stem was data or empty) | `MOD_<job>` |
+| module id `<id>_part_<n>`, `description: continues MOD_x` (a module over 99 steps, chained by `call`) | split by job instead: each part a `MOD_<job>` with its own description |
 | module `name` (`login to x`) | a readable title |
 | `description: recorded journey <file>` | one sentence: the job |
 | `process.purpose: draft from recorded journeys` | the purpose, from the BRD or the owner |
@@ -50,7 +67,7 @@ It leaves these placeholders, which you replace (SKILL.md Step 3):
 | no waits | `wait` steps after page loads (section 4) |
 
 Renaming has to be complete. Change the module `id`, every step id prefix (`MOD_old.S010` → `MOD_new.S010`),
-`call.module`, `loop.body`, decision `goto`s that name it, `flow`, and question texts. `validate_contract.py`
+`call.module`, `loop.body`, decision `goto`s that name it or one of its step ids, `flow`, and question texts. `validate_contract.py`
 catches most slips (`V5` step id, `V9` unknown module, `V8` flow); fix until it is clean. Never build a name
 from a recorded value: a patient name, a row text or an id is not a job.
 
@@ -87,7 +104,10 @@ Shape:
 - **The `ASM-` id is the first thing in the wait's `description`** (`ASM-nnn: …`). The same id is listed in
   `intake-notes.md` under `## Assumptions` as `| ASM-003 | MOD_x.S030 | <page> loads after <click>; 30 s timeout
   assumed |`. Number from the next free `ASM-nnn`.
-- Insert waits, then renumber the module's steps in tens (`S010`, `S020`, …).
+- Insert waits, then renumber the module's steps in tens (`S010`, `S020`, …), update every decision `goto` that
+  names a renumbered step id, and stay within `S990` (99 steps). Split a longer module by job.
+- Intake's `ASM-` ids are kept. af-requirements carries them into `requirements.md` §4 and continues the
+  numbering.
 
 ## 5. Locators
 
