@@ -1,0 +1,19 @@
+{
+  "browser": "Google Chrome",
+  "URL": "https://clinicdesk.example.test/cd/login.asp?sess=7c1e9a44b2d05f18",
+  "actions": [
+    {"eventType": "Web Set Value", "id": "txtUser", "className": "fld", "tagName": "INPUT",
+     "cssSelector": "#txtUser", "xPath": "//*[@id=\"txtUser\"]", "absXPath": "/html/body/form/table/tbody/tr[1]/td[2]/input",
+     "name": "txtUser", "iframeIndices": "", "iframeXPath": "", "stepName": "User ID", "value": "fdesk-3307",
+     "linkText": "", "allPossibleXPaths": ["//input[@id='txtUser']", "//form[@name='logon']//input[@name='txtUser']"]},
+    {"value": "fdesk-3307"},
+    {"eventType": "Web Set Value", "id": "txtPwd", "className": "fld", "tagName": "INPUT",
+     "cssSelector": "#txtPwd", "xPath": "//*[@id=\"txtPwd\"]", "absXPath": "/html/body/form/table/tbody/tr[2]/td[2]/input",
+     "name": "txtPwd", "iframeIndices": "", "iframeXPath": "", "stepName": "Password", "value": "Cd#4wint-Rx",
+     "linkText": "", "allPossibleXPaths": ["//input[@id='txtPwd']", "//input[@name='txtPwd' and @type='password']"]},
+    {"eventType": "Web Click", "id": "btnLogon", "className": "btn", "tagName": "INPUT",
+     "cssSelector": "#btnLogon", "xPath": "//*[@id=\"btnLogon\"]", "absXPath": "/html/body/form/table/tbody/tr[3]/td/input",
+     "name": "btnLogon", "iframeIndices": "", "iframeXPath": "", "stepName": "Log On", "value": "", "linkText": "",
+     "allPossibleXPaths": ["//input[@id='btnLogon']", "//input[@name='btnLogon' and @type='submit']"]}
+  ]
+}
