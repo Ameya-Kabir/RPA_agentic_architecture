@@ -1,0 +1,4 @@
+01-Resources/raw/
+**/target/
+**/*.log
+**/screenshots/
