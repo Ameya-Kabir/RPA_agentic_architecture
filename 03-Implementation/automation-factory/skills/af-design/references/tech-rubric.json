@@ -1,0 +1,39 @@
+{
+  "schema": "af-tech-rubric/1",
+  "source": "spec section 8: technology selection rubric",
+  "priority": ["java-selenium", "playwright", "ae"],
+  "base": {
+    "label": "Base priority (owner's order)",
+    "points": {"java-selenium": 3, "playwright": 2, "ae": 1}
+  },
+  "facts": {
+    "legacy_frames": {
+      "label": "Legacy framesets / nested iframes / IE-mode pages",
+      "points": {"java-selenium": 2, "ae": 1}
+    },
+    "spa_async_shadow": {
+      "label": "SPA with heavy async rendering, shadow DOM",
+      "points": {"playwright": 3}
+    },
+    "network_multitab_download": {
+      "label": "Needs network interception, multi-tab/popup handling, download events",
+      "points": {"playwright": 2}
+    },
+    "mostly_non_ui": {
+      "label": "≥ 50 % of steps are non-UI (db_query, mail_*, file_op, api_call)",
+      "points": {"ae": 3}
+    },
+    "ae_modules_cover_half": {
+      "label": "Existing AE modules (catalog) cover ≥ 50 % of modules",
+      "points": {"ae": 3}
+    },
+    "must_run_on_ae_agent": {
+      "label": "Must run on the AE agent with AE scheduling/credential vault and no JVM deploy path",
+      "points": {"ae": 4}
+    },
+    "reuses_java_codebase": {
+      "label": "Reuses an existing Java/Selenium code base or KB",
+      "points": {"java-selenium": 2}
+    }
+  }
+}
