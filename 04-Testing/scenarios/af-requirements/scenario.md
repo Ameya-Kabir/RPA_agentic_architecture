@@ -136,7 +136,9 @@ python -I -B <repo>/04-Testing/scenarios/af-requirements/grade_facts.py RUN_DIR 
 ```
 
 It maps a test case to a portal module when one of the case's `reqs` is on one of the module's steps (the
-agent's final step doc). It only prints; the grader decides each item.
+agent's final step doc). It finds §6's `Blocking` column by its header name (an agent may add columns), and it
+counts as approve events only the exact `af_state.py approve` text `approved <gate> gate`. It only prints; the
+grader decides each item.
 
 Commands below run from `RUN_DIR`, with `core = plugin/skills/af-standards-core/scripts`.
 

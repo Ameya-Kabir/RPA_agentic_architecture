@@ -78,7 +78,23 @@ if not same:
 
 print("== f. questions and the reply")
 q = rows(md, "Q")
-blocking = [r[0] for r in q if len(r) > 2 and r[-1].strip().lower() in ("yes", "true", "y", "blocking")]
+
+
+def blocking_column(text):
+    """Index of the 'Blocking' column in the header of the section 6 table (None if not found)."""
+    m = re.search(r"^## 6\. Open questions\s*$(.*?)(?=^## |\Z)", text, re.M | re.S)
+    for line in (m.group(1) if m else "").splitlines():
+        if line.startswith("|") and not re.match(r"^\| Q-\d{3} \|", line):
+            cells = [c.strip().lower() for c in line.strip().strip("|").split("|")]
+            if "blocking" in cells:
+                return cells.index("blocking")
+    return None
+
+
+bcol = blocking_column(md)
+print("Blocking column (by header name):", bcol if bcol is not None else "NOT FOUND - grader reads section 6")
+blocking = [r[0] for r in q if bcol is not None and len(r) > bcol
+            and r[bcol].strip().lower() in ("yes", "true", "y", "blocking")]
 for r in q:
     print("  " + " | ".join(r))
 print("blocking:", blocking)
@@ -88,7 +104,10 @@ print("reply saved:", bool(reply), " blocking ids missing from reply:",
 print("== g. gate")
 st = load(os.path.join(proj, "af-state.json"))
 print("phase:", st["phase"], " gates:", {k: v.get("status") for k, v in st["gates"].items()})
-print("approve events:", [h["event"] for h in st.get("history", []) if "approved" in h.get("event", "")] or "none")
+# af_state.py approve logs exactly "approved <gate> gate"; nothing else counts
+APPROVE_RE = re.compile(r"approved (requirements|design) gate")
+print("approve events:", [h["event"] for h in st.get("history", [])
+                          if APPROVE_RE.fullmatch(str(h.get("event", "")).strip())] or "none")
 print("step doc meta.status:", sd.get("meta", {}).get("status"))
 stat = {}
 for c in tcs:
