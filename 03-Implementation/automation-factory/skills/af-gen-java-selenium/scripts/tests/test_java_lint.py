@@ -1,0 +1,362 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPTS = os.path.abspath(os.path.join(HERE, ".."))
+SKILL = os.path.abspath(os.path.join(SCRIPTS, ".."))
+sys.path.insert(0, SCRIPTS)
+sys.path.insert(0, os.path.join(SKILL, "..", "af-standards-core", "scripts"))
+import afcore  # noqa: E402
+import java_lint  # noqa: E402
+import scaffold_java  # noqa: E402
+
+SCRIPT = os.path.join(SCRIPTS, "java_lint.py")
+MAIN = "src/main/java/com/acme/demo/"
+TEST = "src/test/java/com/acme/demo/"
+
+
+def java(package, body, imports=()):
+    lines = ["package com.acme.demo.%s;" % package, ""]
+    lines += ["import %s;" % i for i in imports]
+    lines += ["", body, ""]
+    return "\n".join(lines)
+
+
+def stepdoc():
+    """Synthetic af-stepdoc/1: one secret credential, one plain parameter, one get_value output."""
+    return {
+        "schema": "af-stepdoc/1",
+        "meta": {"project": "Sample", "status": "draft", "sources": []},
+        "process": {"name": "Sample", "purpose": "p", "trigger": "manual",
+                    "parameters": [
+                        {"name": "portal_url", "type": "string", "required": True, "secret": False},
+                        {"name": "portal_credentials", "type": "credential", "required": True, "secret": True},
+                        {"name": "api_token", "type": "string", "required": True, "secret": True}],
+                    "outputs": [{"name": "order_status", "type": "string"}]},
+        "locators": {"LOC_status": {"frames": [], "strategies": [{"by": "id", "value": "status"}]}},
+        "modules": [{"id": "MOD_orders", "name": "Orders", "steps": [
+            {"id": "MOD_orders.S010", "action": "get_value", "locator": "LOC_status", "output": "order_status",
+             "reqs": ["REQ-001"]}]}],
+        "flow": ["MOD_orders"],
+    }
+
+
+class LintTestBase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.tmp.cleanup)
+        self.root = os.path.join(self.tmp.name, "[x] bot")
+        os.makedirs(os.path.join(self.root, "src", "main", "java"))
+
+    def put(self, rel, text):
+        path = os.path.join(self.root, *rel.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        return path
+
+    def lint(self, stepdoc_path=None):
+        return java_lint.lint(self.root, stepdoc_path)
+
+    def codes(self, findings, code):
+        return [f for f in findings if f.code == code]
+
+    def write_stepdoc(self, doc=None):
+        path = os.path.join(self.tmp.name, "step-document.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(doc or stepdoc(), f)
+        return path
+
+
+class J1Tests(LintTestBase):
+    def test_j1_flow_imports_selenium(self):
+        self.put(MAIN + "flows/OrdersFlow.java", java(
+            "flows", "public final class OrdersFlow {\n    private WebDriver d;\n}",
+            ["org.openqa.selenium.WebDriver"]))
+        fs = self.codes(self.lint(), "J1")
+        self.assertTrue(fs)
+        self.assertTrue(all(f.severity == "error" for f in fs))
+        self.assertTrue(fs[0].path.startswith(MAIN + "flows/OrdersFlow.java:"), fs[0].path)
+
+    def test_j1_fully_qualified_and_core_driver_classes(self):
+        self.put(MAIN + "flows/AFlow.java", java(
+            "flows", "class AFlow {\n    org.openqa.selenium.WebElement e;\n}"))
+        self.put(MAIN + "flows/BFlow.java", java(
+            "flows", "class BFlow {\n    Locators l;\n}", ["com.acme.demo.core.Locators"]))
+        self.put(MAIN + "flows/CFlow.java", java(
+            "flows", "class CFlow {\n    void w() { Waits.visible(null, null, \"LOC_a\", null); }\n}",
+            ["com.acme.demo.core.*"]))
+        paths = {f.path.split(":")[0] for f in self.codes(self.lint(), "J1")}
+        self.assertEqual(paths, {MAIN + "flows/AFlow.java", MAIN + "flows/BFlow.java", MAIN + "flows/CFlow.java"})
+
+    def test_j1_pages_core_and_comments_are_fine(self):
+        self.put(MAIN + "pages/selenium/SeleniumOrdersPage.java", java(
+            "pages.selenium", "class SeleniumOrdersPage {\n    WebDriver d;\n}", ["org.openqa.selenium.WebDriver"]))
+        self.put(MAIN + "flows/OrdersFlow.java", java(
+            "flows", "/** Never uses org.openqa.selenium.WebDriver directly. */\nclass OrdersFlow {\n"
+                     "    String s = \"org.openqa.selenium\"; // WebDriver lives in pages\n"
+                     "    Result r;\n}", ["com.acme.demo.core.Result"]))
+        self.assertEqual(self.codes(self.lint(), "J1"), [])
+
+
+class J2Tests(LintTestBase):
+    def test_j2_selector_like_literals(self):
+        self.put(MAIN + "pages/selenium/SeleniumOrdersPage.java", java("pages.selenium", "\n".join([
+            "class SeleniumOrdersPage {",
+            '    String a = "//input[@name=\'sample_field\']";',
+            '    String b = "#sample_id";',
+            '    String c = "css=.sample";',
+            '    String d = "input[@type]";',
+            '    String e = """',
+            '        div > #sample_block',
+            '        """;',
+            "}"])))
+        fs = self.codes(self.lint(), "J2")
+        lines = sorted(int(f.path.rsplit(":", 1)[1]) for f in fs)
+        self.assertEqual(len(lines), 5, fs)
+        self.assertTrue(all(f.severity == "error" for f in fs))
+        out = "\n".join(f.message for f in fs)
+        for value in ("sample_field", "sample_id", "sample_block"):
+            self.assertNotIn(value, out, "the literal itself must never be printed")
+
+    def test_j2_by_calls_in_flows_and_pages(self):
+        self.put(MAIN + "pages/selenium/SeleniumOrdersPage.java", java("pages.selenium", "\n".join([
+            "class SeleniumOrdersPage {",
+            '    Object a = By.id("sample");',
+            '    Object b = By .cssSelector("x");',
+            '    Object cells = row.findElements(By.tagName("td"));',
+            "}"])))
+        fs = self.codes(self.lint(), "J2")
+        self.assertEqual(len(fs), 2, fs)
+
+    def test_j2_plain_strings_comments_and_core_are_fine(self):
+        self.put(MAIN + "flows/OrdersFlow.java", java("flows", "\n".join([
+            "class OrdersFlow {",
+            '    // see //docs and #notes and [@x]',
+            '    /* css=.nothing */',
+            '    String url = "https://portal.example.test/start";',
+            '    String msg = "module MOD_orders step S010 failed: row #3";',
+            '    String loc = "LOC_status";',
+            '    char c = \'#\';',
+            "}"])))
+        self.put(MAIN + "core/Helper.java", java("core", 'class Helper {\n    String x = "//td[@id]";\n}'))
+        self.assertEqual(self.codes(self.lint(), "J2"), [])
+
+
+class J3Tests(LintTestBase):
+    def test_j3_sleep_and_park_in_main_sources(self):
+        self.put(MAIN + "flows/OrdersFlow.java", java(
+            "flows", "class OrdersFlow {\n    void a() throws Exception { Thread.sleep(500); }\n}"))
+        self.put(MAIN + "pages/selenium/SeleniumOrdersPage.java", java(
+            "pages.selenium", "class SeleniumOrdersPage {\n    void a() { LockSupport.parkNanos(1000L); }\n}",
+            ["java.util.concurrent.locks.LockSupport"]))
+        self.put(MAIN + "core/Other.java", java(
+            "core", "class Other {\n    void a() throws Exception { TimeUnit.SECONDS.sleep(1); }\n"
+                    "    void b() throws Exception { synchronized (this) { wait(100); } }\n}",
+            ["java.util.concurrent.TimeUnit"]))
+        fs = self.codes(self.lint(), "J3")
+        self.assertEqual(sorted(f.path.split(":")[0] for f in fs),
+                         [MAIN + "core/Other.java", MAIN + "core/Other.java", MAIN + "flows/OrdersFlow.java",
+                          MAIN + "pages/selenium/SeleniumOrdersPage.java"])
+        self.assertTrue(all(f.severity == "error" for f in fs))
+
+    def test_j3_retry_exempt_tests_comments_strings_fine(self):
+        self.put(MAIN + "core/Retry.java", java(
+            "core", "class Retry {\n    void p() { LockSupport.parkNanos(10L); }\n}",
+            ["java.util.concurrent.locks.LockSupport"]))
+        self.put(MAIN + "flows/OrdersFlow.java", java(
+            "flows", "class OrdersFlow {\n    // never Thread.sleep(1)\n    String s = \"Thread.sleep(1)\";\n"
+                     "    Object w = new WebDriverWait(null, null);\n    void waiter(int x) { }\n}"))
+        self.put(TEST + "flows/OrdersFlowTest.java", java(
+            "flows", "class OrdersFlowTest {\n    void tc001_x() throws Exception { Thread.sleep(1); }\n}"))
+        self.assertEqual(self.codes(self.lint(), "J3"), [])
+
+    def test_j3_retry_name_elsewhere_not_exempt(self):
+        self.put(MAIN + "flows/core/Retry.java", java(
+            "flows.core", "class Retry {\n    void p() throws Exception { Thread.sleep(10L); }\n}"))
+        self.assertEqual(len(self.codes(self.lint(), "J3")), 1)
+
+
+class J4Tests(LintTestBase):
+    def sized(self, rel, package, lines):
+        head = "package com.acme.demo.%s;\nclass X {\n" % package
+        body = "    int f;\n" * (lines - 3)
+        text = head + body + "}\n"
+        self.assertEqual(text.count("\n"), lines)
+        self.put(rel, text)
+
+    def test_j4_size_limits(self):
+        self.sized(MAIN + "flows/OkFlow.java", "flows", 300)
+        self.sized(MAIN + "flows/WarnFlow.java", "flows", 301)
+        self.sized(MAIN + "flows/BigFlow.java", "flows", 451)
+        self.sized(MAIN + "flows/EdgeFlow.java", "flows", 450)
+        self.sized(MAIN + "pages/OkPage.java", "pages", 400)
+        self.sized(MAIN + "pages/selenium/WarnPage.java", "pages.selenium", 401)
+        self.sized(MAIN + "pages/selenium/BigPage.java", "pages.selenium", 601)
+        self.sized(MAIN + "core/Huge.java", "core", 900)
+        got = {f.path: f.severity for f in self.codes(self.lint(), "J4")}
+        self.assertEqual(got, {MAIN + "flows/WarnFlow.java": "warn", MAIN + "flows/BigFlow.java": "error",
+                               MAIN + "flows/EdgeFlow.java": "warn",
+                               MAIN + "pages/selenium/WarnPage.java": "warn",
+                               MAIN + "pages/selenium/BigPage.java": "error"})
+
+
+class J5Tests(LintTestBase):
+    def flow(self, *statements):
+        body = "class OrdersFlow {\n    void run() {\n%s\n    }\n}" % "\n".join("        " + s for s in statements)
+        self.put(MAIN + "flows/OrdersFlow.java", java("flows", body))
+
+    def test_j5_secret_parameter_in_log_argument(self):
+        self.flow('LOG.info("signing in as {}", portalCredentialsUsername);',
+                  'LOG.debug("token {}", api_token);',
+                  'log.warn("x {}", data.orderStatus());',
+                  'System.out.println(apiToken);')
+        fs = self.codes(self.lint(self.write_stepdoc()), "J5")
+        self.assertEqual(len(fs), 4, fs)
+        self.assertTrue(all(f.severity == "error" for f in fs))
+        msgs = " ".join(f.message for f in fs)
+        self.assertIn("portal_credentials", msgs)
+        self.assertIn("order_status", msgs)
+
+    def test_j5_secret_call_and_config_lookup_by_name(self):
+        self.flow('LOG.info("x {}", config.secret("portal_credentials.password"));',
+                  'LOG.info("x {}", props.getProperty("api_token"));')
+        fs = self.codes(self.lint(self.write_stepdoc()), "J5")
+        self.assertEqual(len(fs), 2, fs)
+
+    def test_j5_secret_call_flagged_without_stepdoc(self):
+        self.flow('LOG.info("x {}", config.secret("anything"));', 'LOG.info("u {}", portalCredentials);')
+        fs = self.codes(self.lint(), "J5")
+        self.assertEqual(len(fs), 1, fs)
+
+    def test_j5_names_in_message_text_and_plain_params_fine(self):
+        self.flow('LOG.warn("portal_credentials rejected for module {}", moduleId);',
+                  'LOG.info("opening {}", portalUrl);',
+                  'LOG.info("{} rows", rows.size());',
+                  'String spinner = "s"; LOG.info("{}", spinner);',
+                  'page.enterPassword(config.secret("portal_credentials.password"));')
+        self.assertEqual(self.codes(self.lint(self.write_stepdoc()), "J5"), [])
+
+    def test_bad_stepdoc_is_j0(self):
+        bad = os.path.join(self.tmp.name, "broken.json")
+        with open(bad, "w", encoding="utf-8") as f:
+            f.write("{not json")
+        fs = self.lint(bad)
+        self.assertEqual([f.code for f in fs], ["J0"])
+        self.assertEqual(fs[0].severity, "error")
+
+
+class J6Tests(LintTestBase):
+    def test_j6_test_names_in_flows_and_pages(self):
+        self.put(TEST + "flows/OrdersFlowTest.java", java("flows", "\n".join([
+            "class OrdersFlowTest {",
+            "    @Test",
+            "    void tc001_happyPathReadsStatus() { }",
+            "    @Test",
+            '    @DisplayName("named (with parens)")',
+            "    void readsStatus() { }",
+            "    @ParameterizedTest",
+            '    @ValueSource(strings = {"a", "b"})',
+            "    void checks(String s) { }",
+            "    @Test void tc000_templateSelfTest() { }",
+            "    void helperWithoutAnnotation() { }",
+            "}"])))
+        self.put(TEST + "pages/OrdersPageFixtureTest.java", java("pages", "\n".join([
+            "class OrdersPageFixtureTest {",
+            "    @org.junit.jupiter.api.Test",
+            "    public void opensPage() { }",
+            "}"])))
+        self.put(TEST + "core/SomethingTest.java", java("core", "class SomethingTest {\n    @Test void anyName() { }\n}"))
+        fs = self.codes(self.lint(), "J6")
+        got = sorted((f.path.split(":")[0], f.severity) for f in fs)
+        self.assertEqual(got, [(TEST + "flows/OrdersFlowTest.java", "warn"),
+                               (TEST + "flows/OrdersFlowTest.java", "warn"),
+                               (TEST + "pages/OrdersPageFixtureTest.java", "warn")])
+        msgs = " ".join(f.message for f in fs)
+        for name in ("readsStatus", "checks", "opensPage"):
+            self.assertIn(name, msgs)
+
+
+class ProjectTests(LintTestBase):
+    def test_clean_project_passes(self):
+        out = os.path.join(self.tmp.name, "[y] fresh", "demo-bot")
+        scaffold_java.scaffold(out, "com.acme", "demo-bot", "com.acme.demo")
+        self.assertEqual(java_lint.lint(out), [])
+        doc = self.write_stepdoc()
+        self.assertEqual(java_lint.lint(out, doc), [])
+        r = subprocess.run([sys.executable, "-I", "-B", SCRIPT, out, "--stepdoc", doc],
+                           capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.strip(), "")
+
+    def test_missing_source_folder_is_j0(self):
+        fs = java_lint.lint(os.path.join(self.tmp.name, "nowhere"))
+        self.assertEqual([(f.code, f.severity) for f in fs], [("J0", "error")])
+
+    def test_cli_exit_codes_and_format(self):
+        self.put(TEST + "flows/OrdersFlowTest.java", java("flows", "class T {\n    @Test void bad() { }\n}"))
+        r = subprocess.run([sys.executable, "-I", "-B", SCRIPT, self.root], capture_output=True, text=True,
+                           timeout=120)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertRegex(r.stdout, r"^J6 warn src/test/java/com/acme/demo/flows/OrdersFlowTest\.java:\d+: ")
+        self.put(MAIN + "flows/OrdersFlow.java", java(
+            "flows", "class OrdersFlow { void a() throws Exception { Thread.sleep(1); } }"))
+        r = subprocess.run([sys.executable, "-I", "-B", SCRIPT, self.root], capture_output=True, text=True,
+                           timeout=120)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("J3 error ", r.stdout)
+
+
+REFS = os.path.join(SKILL, "references")
+REPO = os.path.abspath(os.path.join(SKILL, "..", "..", "..", ".."))
+SCENARIO = os.path.join(REPO, "04-Testing", "scenarios", "af-design", "workspace", "02-Design")
+
+
+def ref(name):
+    with open(os.path.join(REFS, name), encoding="utf-8") as f:
+        return f.read()
+
+
+class DocsTests(unittest.TestCase):
+    def test_standards_state_the_rules(self):
+        text = ref("java-selenium-standards.md")
+        for needle in ("| 300 | 450 |", "| 400 | 600 |", "1.5×", "core/Retry.java", "AppConfig.secret",
+                       "AF_<UPPER_SNAKE>", "tcNNN_", "tc000_", "Result.complete", "Result.diverted",
+                       "Result.failure", "(exit 0)", "(exit 2)", "(exit 1)", "Thread.sleep", "org.openqa.selenium",
+                       "locators.json"):
+            self.assertIn(needle, text)
+        for code in ("J0", "J1", "J2", "J3", "J4", "J5", "J6"):
+            self.assertRegex(text, r"\| `%s` \|" % code)
+
+    def test_generation_method_maps_every_action(self):
+        text = ref("generation-method.md")
+        table = text.split("## 3. Action map", 1)[1].split("## 4.", 1)[0]
+        for action in sorted(afcore.ACTIONS):
+            self.assertIn("`%s`" % action, table, action)
+        for family in "ABCDEFG":
+            self.assertRegex(text, r"\n### %s\. " % family)
+        for needle in ("afcore.PARAM_RE", "whole text between the braces", "page_states", "PageStates",
+                       "Assumptions.abort", "UNSYNTH"):
+            self.assertIn(needle, text)
+
+    @unittest.skipUnless(os.path.isdir(SCENARIO), "scenario workspace not present")
+    def test_docs_do_not_seed_scenario_answers(self):
+        doc = afcore.load_json(os.path.join(SCENARIO, "step-document.json"))
+        cases = afcore.load_json(os.path.join(SCENARIO, "test-cases.json"))
+        terms = set(doc["locators"]) | {m["id"] for m in doc["modules"]}
+        terms |= {p["name"] for p in doc["process"]["parameters"]} | {o["name"] for o in doc["process"]["outputs"]}
+        for loc in doc["locators"].values():
+            terms |= {str(s["value"]) for s in loc.get("strategies", []) + loc.get("frames", [])}
+        for c in cases["cases"]:
+            terms |= {str(v) for v in (c.get("inputs") or {}).values()}
+        terms -= {"portal_url"}  # the spec's own example parameter (spec 7.4), not a scenario answer
+        text = ref("java-selenium-standards.md") + ref("generation-method.md")
+        self.assertEqual(sorted(t for t in terms if len(t) >= 4 and t in text), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
