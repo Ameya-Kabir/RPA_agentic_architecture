@@ -1,0 +1,89 @@
+{
+  "schema": "af-state/1",
+  "project": "Demo_Seedbank_Arrivals",
+  "input_modes": [
+    "html",
+    "brd"
+  ],
+  "target": "java-selenium",
+  "phase": "implement",
+  "gates": {
+    "requirements": {
+      "status": "approved",
+      "mode": "human"
+    },
+    "design": {
+      "status": "approved",
+      "mode": "human",
+      "ae_scratch_unseal": false
+    }
+  },
+  "iteration": 0,
+  "max_iterations": 3,
+  "kb": {
+    "domain_skills": [],
+    "local": "02-Design/kb"
+  },
+  "history": [
+    {
+      "at": "2026-11-24T09:00:00Z",
+      "phase": "intake",
+      "event": "started"
+    },
+    {
+      "at": "2026-11-24T12:15:00Z",
+      "phase": "intake",
+      "event": "intake done: step document, render and notes written; validate exit 0, leak_check exit 0"
+    },
+    {
+      "at": "2026-11-24T14:00:00Z",
+      "phase": "requirements",
+      "event": "advance to requirements"
+    },
+    {
+      "at": "2026-11-25T16:40:00Z",
+      "phase": "requirements",
+      "event": "requirements done: 11 REQ, 12 TC; validate exit 0, trace_check TR3 only, leak_check exit 0"
+    },
+    {
+      "at": "2026-11-26T10:05:00Z",
+      "phase": "requirements",
+      "event": "owner approved requirements and all 12 test cases (Marisol, 2026-11-26)"
+    },
+    {
+      "at": "2026-11-26T10:06:00Z",
+      "phase": "requirements",
+      "event": "approved requirements gate"
+    },
+    {
+      "at": "2026-11-26T10:10:00Z",
+      "phase": "design",
+      "event": "advance to design"
+    },
+    {
+      "at": "2026-11-27T15:30:00Z",
+      "phase": "design",
+      "event": "design done: design.md, tech-facts.json; java-selenium 5 / playwright 2 / ae 2"
+    },
+    {
+      "at": "2026-11-28T09:20:00Z",
+      "phase": "design",
+      "event": "owner approved the design and the target java-selenium (Marisol, 2026-11-28)"
+    },
+    {
+      "at": "2026-11-28T09:21:00Z",
+      "phase": "design",
+      "event": "approved design gate"
+    },
+    {
+      "at": "2026-11-28T09:22:00Z",
+      "phase": "design",
+      "event": "target set to java-selenium"
+    },
+    {
+      "at": "2026-11-28T09:25:00Z",
+      "phase": "implement",
+      "event": "advance to implement"
+    }
+  ]
+}

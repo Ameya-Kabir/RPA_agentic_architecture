@@ -1,0 +1,660 @@
+{
+  "schema": "af-stepdoc/1",
+  "meta": {
+    "project": "Demo_Seedbank_Arrivals",
+    "status": "reviewed",
+    "sources": [
+      {
+        "kind": "brd",
+        "file": "01-Resources/sanitized/BRD_Seedbank_Arrivals.md"
+      },
+      {
+        "kind": "html",
+        "file": "01-Resources/sanitized/MOD_depot_sign_in.html"
+      },
+      {
+        "kind": "html",
+        "file": "01-Resources/sanitized/MOD_arrivals_search.html"
+      },
+      {
+        "kind": "html",
+        "file": "01-Resources/sanitized/MOD_parcel_check.html"
+      }
+    ]
+  },
+  "process": {
+    "name": "Demo_Seedbank_Arrivals",
+    "purpose": "Confirm today's seed parcel arrivals of one depot in the Tidewell depot console and report the count and each parcel's germination grade (BRD §1, §2).",
+    "trigger": "schedule",
+    "parameters": [
+      {
+        "name": "depot_console_url",
+        "type": "string",
+        "required": true,
+        "secret": false,
+        "description": "Depot console sign-in address (BRD §1, §4)"
+      },
+      {
+        "name": "depot_credentials",
+        "type": "credential",
+        "required": true,
+        "secret": true,
+        "description": "Depot operator service account (username, password) from the IT credential store (BRD §2.1, §4)"
+      },
+      {
+        "name": "depot_code",
+        "type": "string",
+        "required": true,
+        "secret": false,
+        "description": "Depot whose arrivals are confirmed; one depot per run; the visible text of the Depot list entry (BRD §2.3, §4)"
+      },
+      {
+        "name": "max_parcels_per_run",
+        "type": "integer",
+        "required": true,
+        "secret": false,
+        "description": "Safety limit on parcels confirmed per run; default 40 (BRD §2.6)"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "parcels_confirmed",
+        "type": "integer",
+        "description": "Number of parcels confirmed in this run (BRD §2.7)"
+      },
+      {
+        "name": "germination_grade",
+        "type": "list",
+        "description": "Germination grade of each confirmed parcel, in list order (BRD §2.5, §2.7)"
+      }
+    ]
+  },
+  "locators": {
+    "LOC_depot_user": {
+      "description": "Operator ID (input)",
+      "frames": [],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "tw-user"
+        },
+        {
+          "by": "name",
+          "value": "operatorId"
+        },
+        {
+          "by": "xpath",
+          "value": "//form[@name='depotSignIn']//input[@name='operatorId']"
+        }
+      ],
+      "source": "html:01-Resources/sanitized/MOD_depot_sign_in.html"
+    },
+    "LOC_depot_passkey": {
+      "description": "Passkey (password input)",
+      "frames": [],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "tw-pass"
+        },
+        {
+          "by": "name",
+          "value": "passkey"
+        },
+        {
+          "by": "xpath",
+          "value": "//input[@name='passkey' and @type='password']"
+        }
+      ],
+      "source": "html:01-Resources/sanitized/MOD_depot_sign_in.html"
+    },
+    "LOC_sign_in_button": {
+      "description": "Sign in (button)",
+      "frames": [],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "tw-signin"
+        },
+        {
+          "by": "xpath",
+          "value": "//button[@id='tw-signin']"
+        }
+      ],
+      "source": "html:01-Resources/sanitized/MOD_depot_sign_in.html"
+    },
+    "LOC_sign_in_rejected": {
+      "description": "Sign-in rejected message (shown only when the console refuses the account)",
+      "frames": [],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "tw-signin-error"
+        },
+        {
+          "by": "css",
+          "value": "div.signin-error"
+        }
+      ],
+      "source": "brd:BRD_Seedbank_Arrivals.md#2.2"
+    },
+    "LOC_arrivals_tab": {
+      "description": "Arrivals (button, in frame twNav)",
+      "frames": [
+        {
+          "by": "name",
+          "value": "twNav"
+        }
+      ],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "navArrivals"
+        },
+        {
+          "by": "xpath",
+          "value": "//button[@id='navArrivals']"
+        }
+      ],
+      "source": "html:01-Resources/sanitized/MOD_arrivals_search.html"
+    },
+    "LOC_depot_picker": {
+      "description": "Depot (select, in frame twWork)",
+      "frames": [
+        {
+          "by": "name",
+          "value": "twWork"
+        }
+      ],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "depotSelect"
+        },
+        {
+          "by": "name",
+          "value": "depot"
+        }
+      ],
+      "source": "html:01-Resources/sanitized/MOD_arrivals_search.html"
+    },
+    "LOC_find_parcels": {
+      "description": "Find parcels (button, in frame twWork)",
+      "frames": [
+        {
+          "by": "name",
+          "value": "twWork"
+        }
+      ],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "findParcels"
+        },
+        {
+          "by": "xpath",
+          "value": "//button[@id='findParcels']"
+        }
+      ],
+      "source": "html:01-Resources/sanitized/MOD_arrivals_search.html"
+    },
+    "LOC_loading_banner": {
+      "description": "Loading banner shown while the console searches (in frame twWork)",
+      "frames": [
+        {
+          "by": "name",
+          "value": "twWork"
+        }
+      ],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "loadingBanner"
+        },
+        {
+          "by": "css",
+          "value": "div.loading-banner"
+        }
+      ],
+      "source": "html:01-Resources/sanitized/MOD_arrivals_search.html"
+    },
+    "LOC_no_parcels_note": {
+      "description": "No-parcels note (shown only when the depot has no arrivals; in frame twWork)",
+      "frames": [
+        {
+          "by": "name",
+          "value": "twWork"
+        }
+      ],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "noParcelsNote"
+        },
+        {
+          "by": "css",
+          "value": "p.no-parcels"
+        }
+      ],
+      "source": "brd:BRD_Seedbank_Arrivals.md#2.4"
+    },
+    "LOC_parcel_rows": {
+      "description": "Arrivals list rows (in frame twWork)",
+      "frames": [
+        {
+          "by": "name",
+          "value": "twWork"
+        }
+      ],
+      "strategies": [
+        {
+          "by": "css",
+          "value": "table#arrivalsGrid tbody tr"
+        },
+        {
+          "by": "xpath",
+          "value": "//table[@id='arrivalsGrid']/tbody/tr"
+        }
+      ],
+      "source": "html:01-Resources/sanitized/MOD_arrivals_search.html"
+    },
+    "LOC_parcel_ref_cell": {
+      "description": "Parcel reference cell of each row (in frame twWork)",
+      "frames": [
+        {
+          "by": "name",
+          "value": "twWork"
+        }
+      ],
+      "strategies": [
+        {
+          "by": "css",
+          "value": "table#arrivalsGrid tbody td.parcel-ref"
+        },
+        {
+          "by": "xpath",
+          "value": "//table[@id='arrivalsGrid']//td[@class='parcel-ref']"
+        }
+      ],
+      "source": "html:01-Resources/sanitized/MOD_parcel_check.html"
+    },
+    "LOC_parcel_link": {
+      "description": "Link that opens one parcel, found by its reference (in frame twWork)",
+      "frames": [
+        {
+          "by": "name",
+          "value": "twWork"
+        }
+      ],
+      "strategies": [
+        {
+          "by": "xpath",
+          "value": "//table[@id='arrivalsGrid']//a[@data-parcel='${parcel_ref}']"
+        },
+        {
+          "by": "css",
+          "value": "a[data-parcel='${parcel_ref}']"
+        }
+      ],
+      "source": "html:01-Resources/sanitized/MOD_parcel_check.html"
+    },
+    "LOC_germination_grade": {
+      "description": "Germination grade (text, in frames twWork > twDetail)",
+      "frames": [
+        {
+          "by": "name",
+          "value": "twWork"
+        },
+        {
+          "by": "name",
+          "value": "twDetail"
+        }
+      ],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "germGrade"
+        },
+        {
+          "by": "xpath",
+          "value": "//span[@id='germGrade']"
+        }
+      ],
+      "source": "html:01-Resources/sanitized/MOD_parcel_check.html"
+    },
+    "LOC_mark_received": {
+      "description": "Mark received (button, in frames twWork > twDetail)",
+      "frames": [
+        {
+          "by": "name",
+          "value": "twWork"
+        },
+        {
+          "by": "name",
+          "value": "twDetail"
+        }
+      ],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "markReceived"
+        },
+        {
+          "by": "xpath",
+          "value": "//button[@id='markReceived']"
+        }
+      ],
+      "source": "html:01-Resources/sanitized/MOD_parcel_check.html"
+    },
+    "LOC_parcel_state_badge": {
+      "description": "Parcel state badge (text, in frames twWork > twDetail)",
+      "frames": [
+        {
+          "by": "name",
+          "value": "twWork"
+        },
+        {
+          "by": "name",
+          "value": "twDetail"
+        }
+      ],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "parcelState"
+        }
+      ],
+      "source": "html:01-Resources/sanitized/MOD_parcel_check.html"
+    },
+    "LOC_back_to_arrivals": {
+      "description": "Back to arrivals (button, in frames twWork > twDetail)",
+      "frames": [
+        {
+          "by": "name",
+          "value": "twWork"
+        },
+        {
+          "by": "name",
+          "value": "twDetail"
+        }
+      ],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "backToArrivals"
+        },
+        {
+          "by": "xpath",
+          "value": "//button[@id='backToArrivals']"
+        }
+      ],
+      "source": "html:01-Resources/sanitized/MOD_parcel_check.html"
+    }
+  },
+  "modules": [
+    {
+      "id": "MOD_depot_sign_in",
+      "name": "Depot sign-in",
+      "role": "portal",
+      "description": "Sign in to the depot console with the operator service account",
+      "inputs": [
+        "depot_console_url",
+        "depot_credentials"
+      ],
+      "outputs": [],
+      "on_error": "abort",
+      "steps": [
+        {
+          "id": "MOD_depot_sign_in.S010",
+          "action": "navigate",
+          "value": "${depot_console_url}",
+          "reqs": [
+            "REQ-001"
+          ]
+        },
+        {
+          "id": "MOD_depot_sign_in.S020",
+          "action": "set_value",
+          "locator": "LOC_depot_user",
+          "value": "${depot_credentials.username}",
+          "reqs": [
+            "REQ-001",
+            "REQ-010"
+          ]
+        },
+        {
+          "id": "MOD_depot_sign_in.S030",
+          "action": "set_value",
+          "locator": "LOC_depot_passkey",
+          "value": "${depot_credentials.password}",
+          "reqs": [
+            "REQ-001",
+            "REQ-010"
+          ]
+        },
+        {
+          "id": "MOD_depot_sign_in.S040",
+          "action": "click",
+          "locator": "LOC_sign_in_button",
+          "reqs": [
+            "REQ-001",
+            "REQ-011"
+          ]
+        },
+        {
+          "id": "MOD_depot_sign_in.S050",
+          "action": "decision",
+          "condition": "present:LOC_sign_in_rejected",
+          "branches": [
+            {
+              "when": "true",
+              "goto": "abort"
+            },
+            {
+              "when": "false",
+              "goto": "next"
+            }
+          ],
+          "description": "The console refused the account: Failure, no parcel is touched",
+          "reqs": [
+            "REQ-002"
+          ]
+        },
+        {
+          "id": "MOD_depot_sign_in.S060",
+          "action": "wait",
+          "condition": "visible",
+          "locator": "LOC_arrivals_tab",
+          "timeout_s": 30,
+          "reqs": [
+            "REQ-001",
+            "REQ-009"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "MOD_arrivals_search",
+      "name": "Arrivals search",
+      "role": "portal",
+      "description": "Open Arrivals, choose the depot, search, and confirm each listed parcel",
+      "inputs": [
+        "depot_code",
+        "max_parcels_per_run"
+      ],
+      "outputs": [
+        "parcels_confirmed"
+      ],
+      "on_error": "abort",
+      "steps": [
+        {
+          "id": "MOD_arrivals_search.S010",
+          "action": "click",
+          "locator": "LOC_arrivals_tab",
+          "reqs": [
+            "REQ-003",
+            "REQ-011"
+          ]
+        },
+        {
+          "id": "MOD_arrivals_search.S020",
+          "action": "select_option",
+          "locator": "LOC_depot_picker",
+          "value": "${depot_code}",
+          "reqs": [
+            "REQ-003"
+          ]
+        },
+        {
+          "id": "MOD_arrivals_search.S030",
+          "action": "click",
+          "locator": "LOC_find_parcels",
+          "reqs": [
+            "REQ-003",
+            "REQ-011"
+          ]
+        },
+        {
+          "id": "MOD_arrivals_search.S040",
+          "action": "wait",
+          "condition": "absent",
+          "locator": "LOC_loading_banner",
+          "timeout_s": 30,
+          "reqs": [
+            "REQ-003",
+            "REQ-009"
+          ]
+        },
+        {
+          "id": "MOD_arrivals_search.S050",
+          "action": "decision",
+          "condition": "present:LOC_no_parcels_note",
+          "branches": [
+            {
+              "when": "true",
+              "goto": "end"
+            },
+            {
+              "when": "false",
+              "goto": "next"
+            }
+          ],
+          "description": "No arrivals for the depot: the run ends normally with 0 parcels confirmed",
+          "reqs": [
+            "REQ-004"
+          ]
+        },
+        {
+          "id": "MOD_arrivals_search.S060",
+          "action": "loop",
+          "over": "rows:LOC_parcel_rows",
+          "body": "MOD_parcel_check",
+          "max": "${max_parcels_per_run}",
+          "description": "More rows than max_parcels_per_run: Diverted before any parcel is opened",
+          "reqs": [
+            "REQ-005",
+            "REQ-008"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "MOD_parcel_check",
+      "name": "Parcel check",
+      "role": "portal",
+      "description": "For one row of the arrivals list: open the parcel, read its grade, mark it received, go back",
+      "inputs": [],
+      "outputs": [
+        "parcel_ref",
+        "germination_grade"
+      ],
+      "on_error": "abort",
+      "steps": [
+        {
+          "id": "MOD_parcel_check.S010",
+          "action": "get_value",
+          "locator": "LOC_parcel_ref_cell",
+          "output": "parcel_ref",
+          "description": "reference cell of the current row",
+          "reqs": [
+            "REQ-005"
+          ]
+        },
+        {
+          "id": "MOD_parcel_check.S020",
+          "action": "click",
+          "locator": "LOC_parcel_link",
+          "reqs": [
+            "REQ-005",
+            "REQ-011"
+          ]
+        },
+        {
+          "id": "MOD_parcel_check.S030",
+          "action": "wait",
+          "condition": "visible",
+          "locator": "LOC_germination_grade",
+          "timeout_s": 30,
+          "reqs": [
+            "REQ-005",
+            "REQ-009"
+          ]
+        },
+        {
+          "id": "MOD_parcel_check.S040",
+          "action": "get_value",
+          "locator": "LOC_germination_grade",
+          "output": "germination_grade",
+          "reqs": [
+            "REQ-006"
+          ]
+        },
+        {
+          "id": "MOD_parcel_check.S050",
+          "action": "click",
+          "locator": "LOC_mark_received",
+          "reqs": [
+            "REQ-007",
+            "REQ-011"
+          ]
+        },
+        {
+          "id": "MOD_parcel_check.S060",
+          "action": "wait",
+          "condition": "text:Received",
+          "locator": "LOC_parcel_state_badge",
+          "timeout_s": 30,
+          "reqs": [
+            "REQ-007",
+            "REQ-009"
+          ]
+        },
+        {
+          "id": "MOD_parcel_check.S070",
+          "action": "click",
+          "locator": "LOC_back_to_arrivals",
+          "reqs": [
+            "REQ-005",
+            "REQ-011"
+          ]
+        },
+        {
+          "id": "MOD_parcel_check.S080",
+          "action": "wait",
+          "condition": "visible",
+          "locator": "LOC_parcel_rows",
+          "timeout_s": 30,
+          "reqs": [
+            "REQ-005",
+            "REQ-009"
+          ]
+        }
+      ]
+    }
+  ],
+  "flow": [
+    "MOD_depot_sign_in",
+    "MOD_arrivals_search"
+  ],
+  "open_questions": []
+}
