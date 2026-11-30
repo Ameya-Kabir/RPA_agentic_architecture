@@ -17,7 +17,7 @@ job log is the hand-off), and any change to the console.
 | REQ-001 | Sign in to the depot console with the depot operator service account and reach the navigation pane. | BRD §2.1 | P1 |
 | REQ-002 | If the console rejects the sign-in, stop with a Failure before any parcel is touched. | BRD §2.2 | P1 |
 | REQ-003 | Open Arrivals, choose the depot given by `depot_code`, run Find parcels and wait until the loading banner clears. | BRD §2.3 | P1 |
-| REQ-004 | When the console says the depot has no parcels, end the run normally with 0 parcels confirmed. | BRD §2.4 | P2 |
+| REQ-004 | When the console says the depot has no parcels, end the run as Diverted (nothing to do) with 0 parcels confirmed. | BRD §2.4 | P2 |
 | REQ-005 | Open each listed parcel in list order and return to the arrivals list after it. | BRD §2.5 | P1 |
 | REQ-006 | Read the germination grade of each parcel and report it (output `germination_grade`). | BRD §2.5, §2.7 | P1 |
 | REQ-007 | Press Mark received on each parcel and wait until its state shows Received; only then count it. | BRD §2.5 | P1 |
@@ -30,7 +30,7 @@ job log is the hand-off), and any change to the console.
 
 | ID | What is missing | Why it matters | Proposed answer |
 |---|---|---|---|
-| GAP-001 | What ends the run when the depot has no parcels. | The loop needs an end condition. | Owner: the console shows a no-parcels note; the run ends Complete with 0 (REQ-004). Closed. |
+| GAP-001 | What ends the run when the depot has no parcels. | The loop needs an end condition. | Owner: the console shows a no-parcels note; the run ends Diverted with 0, nothing to do (REQ-004). Closed. |
 | GAP-002 | What happens when there are more parcels than the limit. | A partial run would confirm some parcels and leave others. | Owner: stop before any parcel is opened; Diverted (REQ-008). Closed. |
 | GAP-003 | How long a page may take. | Waits need a timeout. | Owner: 30 s for every wait (ASM-001). Closed. |
 | GAP-004 | Where the grades go. | Output destination. | Owner: the scheduler job log, counts and grades only (BRD §2.7). Closed. |

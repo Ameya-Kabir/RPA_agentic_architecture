@@ -50,7 +50,7 @@ Open Arrivals, choose the depot, search, and confirm each listed parcel
 | MOD_arrivals_search.S020 | select_option | Depot (select, in frame twWork) | ${depot_code} | REQ-003 |
 | MOD_arrivals_search.S030 | click | Find parcels (button, in frame twWork) |  | REQ-003, REQ-011 |
 | MOD_arrivals_search.S040 | wait | Loading banner shown while the console searches (in frame twWork) | if absent timeout 30s | REQ-003, REQ-009 |
-| MOD_arrivals_search.S050 | decision |  | if present:LOC_no_parcels_note No arrivals for the depot: the run ends normally with 0 parcels confirmed | REQ-004 |
+| MOD_arrivals_search.S050 | decision |  | if present:LOC_no_parcels_note No arrivals for the depot: nothing to do; the run ends Diverted with 0 parcels confirmed | REQ-004 |
 | MOD_arrivals_search.S060 | loop |  | over rows:LOC_parcel_rows body MOD_parcel_check max ${max_parcels_per_run} More rows than max_parcels_per_run: Diverted before any parcel is opened | REQ-005, REQ-008 |
 
 ## MOD_parcel_check — Parcel check

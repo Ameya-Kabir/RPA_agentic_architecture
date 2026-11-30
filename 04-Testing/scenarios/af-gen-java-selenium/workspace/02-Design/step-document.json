@@ -539,7 +539,7 @@
               "goto": "next"
             }
           ],
-          "description": "No arrivals for the depot: the run ends normally with 0 parcels confirmed",
+          "description": "No arrivals for the depot: nothing to do; the run ends Diverted with 0 parcels confirmed",
           "reqs": [
             "REQ-004"
           ]

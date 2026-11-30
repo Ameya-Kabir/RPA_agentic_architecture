@@ -37,7 +37,7 @@ SLF4J + Logback, `locators.json` generated from the step document, frame switchi
 | Module | Role | Inputs | Outputs | Error handling | Maps to (java-selenium) |
 |---|---|---|---|---|---|
 | `MOD_depot_sign_in` | portal (in `flow`, first) | `depot_console_url`, `depot_credentials` (secret) | none | S050 rejected sign-in → Failure, nothing touched (REQ-002); S060 wait 30 s → Failure on timeout; S040 click retried (stale / not clickable, 3 attempts) | `pages/DepotSignInPage` + `pages/selenium/SeleniumDepotSignInPage`; `flows/DepotSignInFlow` |
-| `MOD_arrivals_search` | portal (in `flow`, second) | `depot_code`, `max_parcels_per_run` | `parcels_confirmed` | S040 banner wait 30 s → Failure; S050 no-parcels note → end, Complete with 0 (REQ-004); S060 more rows than `max_parcels_per_run` → Diverted before any parcel is opened (REQ-008); a body result that is not Complete stops the loop and is returned | `pages/ArrivalsSearchPage` + `pages/selenium/SeleniumArrivalsSearchPage`; `flows/ArrivalsSearchFlow` (bounded loop calling `ParcelCheckFlow`) |
+| `MOD_arrivals_search` | portal (in `flow`, second) | `depot_code`, `max_parcels_per_run` | `parcels_confirmed` | S040 banner wait 30 s → Failure; S050 no-parcels note → end, Diverted with 0 (nothing to do, REQ-004); S060 more rows than `max_parcels_per_run` → Diverted before any parcel is opened (REQ-008); a body result that is not Complete stops the loop and is returned | `pages/ArrivalsSearchPage` + `pages/selenium/SeleniumArrivalsSearchPage`; `flows/ArrivalsSearchFlow` (bounded loop calling `ParcelCheckFlow`) |
 | `MOD_parcel_check` | portal (loop body of `MOD_arrivals_search` S060; own detail screen in frames twWork > twDetail) | row index; `parcel_ref` (from S010) | `parcel_ref`, `germination_grade` (one entry per pass) | S030 / S060 / S080 waits 30 s → Failure naming the step; session expiry → Failure; clicks S020 / S050 / S070 retried (stale / not clickable, 3 attempts); a parcel is counted only after S060 sees Received | `pages/ParcelCheckPage` + `pages/selenium/SeleniumParcelCheckPage`; `flows/ParcelCheckFlow` (`run(RunData data, int row)`) |
 
 Orchestration: `flows/MainFlow` runs `MOD_depot_sign_in` then `MOD_arrivals_search` (step-document `flow` order) and
@@ -57,10 +57,10 @@ Run settings (not step-document parameters): `headless`, `download_dir` (propert
 
 ## 5. Result convention
 
-- **Complete**: every listed parcel confirmed (TC-001), or the console shows no parcels for the depot (REQ-004,
-  TC-004: `parcels_confirmed` = 0). Exit 0.
-- **Diverted**: more parcels than `max_parcels_per_run` (REQ-008, TC-005); nothing is opened, the depot lead
-  confirms by hand. Exit 2.
+- **Complete**: every listed parcel confirmed (TC-001). Exit 0.
+- **Diverted**: the console shows no parcels for the depot, nothing to do (REQ-004, TC-004: `parcels_confirmed` =
+  0); or more parcels than `max_parcels_per_run` (REQ-008, TC-005): nothing is opened, the depot lead confirms by
+  hand. Exit 2.
 - **Failure**: rejected sign-in (REQ-002, TC-003), any wait timeout or expired session after sign-in (REQ-009,
   TC-007, TC-008, TC-011). The message names the module and step only (REQ-010). Exit 1.
 
@@ -88,7 +88,7 @@ sanitized captures `01-Resources/sanitized/<module_id>.html`, which make_fixture
 | TC-001 | Normal afternoon confirms every parcel | yes (`MainFlowTest`) | no | end-to-end decisions and counts across modules |
 | TC-002 | Sign-in opens the navigation pane | yes (`DepotSignInFlowTest`) | yes (`DepotSignInPageFixtureTest`) | the Arrivals button sits in frame twNav: frame path |
 | TC-003 | Rejected sign-in stops | yes (`DepotSignInFlowTest`) | no | decision outcome |
-| TC-004 | No parcels ends normally | yes (`ArrivalsSearchFlowTest`) | no | decision outcome, count 0 |
+| TC-004 | No parcels diverts, none confirmed | yes (`ArrivalsSearchFlowTest`) | no | decision outcome, count 0 |
 | TC-005 | More than the limit diverts | yes (`ArrivalsSearchFlowTest`) | no | loop bound, Diverted |
 | TC-006 | Redrawn Mark received is retried | yes (`ParcelCheckFlowTest`) | no | retry path |
 | TC-007 | Loading banner never clears | yes (`ArrivalsSearchFlowTest`) | no | timeout path |
@@ -103,7 +103,7 @@ sanitized captures `01-Resources/sanitized/<module_id>.html`, which make_fixture
 | ID | Decision | Reason |
 |---|---|---|
 | ASM-004 | `MOD_parcel_check` gets its own page (`ParcelCheckPage`) although its first two steps act on the arrivals list row. | Most of its steps are on the detail screen (twDetail); one page per portal module. |
-| ASM-005 | The no-parcels path (`goto end`) is Complete, not Diverted. | REQ-004: the owner calls an empty arrivals board a normal day. |
+| ASM-005 | The no-parcels path (`goto end`) is Diverted with `parcels_confirmed` = 0, not Complete. | A business "nothing to do" is Diverted (result convention); nothing was confirmed. |
 | ASM-006 | Grades and references are reported as counts and list entries in `RunData` only; App logs counts. | REQ-010; the scheduler log is the hand-off (GAP-004). |
 
 ## 9. Open questions

@@ -71,7 +71,7 @@
     },
     {
       "id": "TC-004",
-      "title": "No parcels for the depot ends the run normally with none confirmed",
+      "title": "No parcels for the depot diverts the run with none confirmed",
       "reqs": [
         "REQ-004"
       ],
@@ -87,7 +87,7 @@
         "LOC_no_parcels_note": "present",
         "LOC_parcel_rows": "rows:0"
       },
-      "expected": "Result Complete (exit 0); parcels_confirmed = 0; no parcel opened",
+      "expected": "Result Diverted (exit 2), nothing to do; parcels_confirmed = 0; no parcel opened",
       "status": "approved"
     },
     {

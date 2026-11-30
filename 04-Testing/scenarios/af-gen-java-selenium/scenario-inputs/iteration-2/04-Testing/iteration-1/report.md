@@ -10,7 +10,7 @@ Command: `mvnw -q -B test` in `03-Implementation/java-selenium`; per-TC results 
 | TC-001 | Normal afternoon confirms every parcel | pass | – | pass |
 | TC-002 | Sign-in opens the navigation pane | pass | pass | pass |
 | TC-003 | Rejected sign-in stops | pass | – | pass |
-| TC-004 | No parcels ends normally | pass | – | pass |
+| TC-004 | No parcels diverts, none confirmed | pass | – | pass |
 | TC-005 | More than the limit diverts | pass | – | pass |
 | TC-006 | Redrawn Mark received is retried | pass | – | pass |
 | TC-007 | Loading banner never clears | pass | – | pass |

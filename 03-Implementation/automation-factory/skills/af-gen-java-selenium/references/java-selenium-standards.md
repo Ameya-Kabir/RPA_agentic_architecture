@@ -152,9 +152,10 @@ A comment at each flow statement names its step id (`// S050 click`), so the cod
 (exit 1). `App.main` exits with `result.exitCode()`; `App.run` turns any uncaught `RuntimeException` into a
 failure naming its class only.
 
-- **Complete**: the module (or the run) did its job, including the "nothing to do" path the requirements define.
-- **Diverted**: the run stopped on a known business path that needs a person (a one-time-code prompt, more rows than
-  `max`, a record locked by a user) — as `design.md` classifies the branch.
+- **Complete**: the module (or the run) did its job and produced its output.
+- **Diverted**: a graceful business end — a "nothing to do" path (an empty list, no new items), or a known business
+  path that needs a person (a one-time-code prompt, more rows than `max`, a record locked by a user). A "nothing to
+  do" path is Diverted unless `design.md` classifies that branch otherwise; follow `design.md`.
 - **Failure**: anything else (timeouts, a failed assert, an API refusal, an I/O error).
 - Messages name the module/step id and counts only (`"MOD_find_orders.S050: 4 rows, more than max_orders 3"`),
   never a value. `MainFlow` runs modules in `flow` order and stops at the first result that is not `COMPLETE`, or

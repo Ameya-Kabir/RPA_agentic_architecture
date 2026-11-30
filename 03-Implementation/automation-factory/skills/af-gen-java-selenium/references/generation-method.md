@@ -346,8 +346,9 @@ A timeout surfaces as `PageException.Timeout`; the flow's `catch (PageException 
 
 ### D. Control flow — `decision`, `loop`, `call`
 
-Branch targets: `next` → carry on; `end` → `data.endRun()` and return `Result.complete(...)` (MainFlow stops,
-exit 0); `abort` → `Result.failure(...)`, or `Result.diverted(...)` when `design.md` classifies that branch as a
+Branch targets: `next` → carry on; `end` → `data.endRun()` and return the result `design.md` gives that branch
+(MainFlow stops): `Result.diverted(...)` (exit 2) for a business "nothing to do" unless `design.md` classifies it
+otherwise, `Result.complete(...)` (exit 0) when the run's job is done; `abort` → `Result.failure(...)`, or `Result.diverted(...)` when `design.md` classifies that branch as a
 business divert; a step id → structured `if`/`else` inside the flow (a backward jump becomes a bounded loop with the
 step's `max`); a module id → run that module's flow and return its result (control does not come back; MainFlow
 continues in `flow` order only if it was `COMPLETE` and the run was not ended). A `present:LOC_x` / `absent:LOC_x`
