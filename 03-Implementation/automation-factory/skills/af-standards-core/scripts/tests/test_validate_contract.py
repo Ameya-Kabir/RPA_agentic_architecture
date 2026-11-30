@@ -371,6 +371,19 @@ class RuleGapTests(unittest.TestCase):
         sd["locators"]["LOC_otp_code"]["strategies"] = []
         self.assertIn("V14", codes(vc.validate_stepdoc(sd)))
 
+    def test_v14_frame_index_must_be_whole_number(self):
+        # Locators.load (Java) refuses a frame index it cannot parse as an int; catch it at the contract.
+        for ok in (0, 2, "0", "12"):
+            sd = fx("stepdoc_ok.json")
+            sd["locators"]["LOC_inbox_rows"]["frames"] = [{"by": "index", "value": ok}]
+            self.assertEqual([f for f in vc.validate_stepdoc(sd) if f.code == "V14"], [], ok)
+        for bad in ("x", "1.5", "-1", " 1", "", "${frame_no}", "9999999999", 1.5, -1, True, None):
+            sd = fx("stepdoc_ok.json")
+            sd["locators"]["LOC_inbox_rows"]["frames"] = [{"by": "id", "value": "f"}, {"by": "index", "value": bad}]
+            fs = [f for f in vc.validate_stepdoc(sd) if f.code == "V14"]
+            self.assertEqual([(f.severity, f.path) for f in fs], [("error", "locators.LOC_inbox_rows.frames[1]")],
+                             repr(bad))
+
     def test_v15_owner_literal_rules(self):
         self.sd["owner_literals"] = ["Sign Out", "Logout"]
         self.assertEqual(vc.validate_stepdoc(self.sd), [])

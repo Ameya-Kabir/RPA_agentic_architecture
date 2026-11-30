@@ -41,6 +41,15 @@ def _f(code, path, msg, sev="error"):
     return Finding(code, sev, path, msg)
 
 
+def _frame_index_ok(v):
+    """A frame `index` value Locators.load (Java Integer.parseInt) accepts: an int >= 0 or a digit string."""
+    if isinstance(v, bool):
+        return False
+    if isinstance(v, int):
+        return 0 <= v <= 999999999
+    return isinstance(v, str) and re.fullmatch(r"[0-9]{1,9}", v) is not None
+
+
 def _missing(step, field):
     v = step.get(field)
     return v is None or v == "" or v == []
@@ -114,6 +123,9 @@ def validate_stepdoc(doc):
             if not isinstance(s.get("by"), str) or (
                     s.get("by") not in afcore.STRATEGY_BY and s.get("by") != "index"):
                 out.append(_f("V14", "%s.frames[%d]" % (base, i), "frame strategy 'by' not allowed"))
+            elif s.get("by") == "index" and not _frame_index_ok(s.get("value")):
+                out.append(_f("V14", "%s.frames[%d]" % (base, i),
+                              "frame index must be a whole number (0 or more, at most 9 digits)"))
 
     # modules / steps
     module_ids = []
