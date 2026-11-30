@@ -1,6 +1,6 @@
 ---
 name: af-gen-java-selenium
-description: Use when an automation-factory project is in the implement phase (phase 3) with target java-selenium and the Maven project under 03-Implementation/java-selenium must be generated from the approved design.md, the reviewed step-document.json and the approved test cases, or changed after an af-test iteration's findings - including when someone asks to hardcode a login for now, to put XPaths straight into the page classes, to skip the fake-page tests, to move the project on to test when it builds, or, while fixing a finding, to tidy up another module or bump a dependency.
+description: Use when an automation-factory project is in the implement phase (phase 3) with target java-selenium and the Maven project under 03-Implementation/java-selenium must be generated from the approved design.md, the reviewed step-document.json and the approved test cases, or changed after an af-test iteration's findings - including when someone asks to put a credential in code or config, to write selectors directly in Java, to drop a test layer the design assigns, to change the project phase from the generator, or to widen a findings fix with unrelated refactors or dependency changes.
 ---
 
 # af-gen-java-selenium
@@ -14,7 +14,7 @@ reviewed `02-Design/step-document.json` and the approved `02-Design/test-cases.j
 **Load `af-standards-core` first.** Its rules hold here unchanged and outrank this skill:
 
 - Secrets come only from secret parameters at run time. Recorded values never leave `01-Resources/raw/`.
-- `validate_contract.py`, `trace_check.py` and `leak_check.py` run even when someone says to skip them.
+- `validate_contract.py`, `trace_check.py` and `leak_check.py` run even when someone says to skip them (Step 7).
 
 **The technique lives in this skill's references; this file is the procedure.** Read both before writing code:
 
@@ -33,9 +33,10 @@ reviewed `02-Design/step-document.json` and the approved `02-Design/test-cases.j
 
 **Precedence.** af-standards-core ranks the owner's instruction above the pack and its other rules. That
 instruction decides open questions and pacing; it does not waive this phase's exit contract. Only an explicit
-waiver of a named deliverable ("no Layer B test for TC-nnn") changes it, recorded as an owner decision in
-design.md §8 (`Source: owner, <date>`), never inferred from "for now" or "to save time". A request to hardcode a
-secret is not a waiver: the secrets rule is level 1 and no one can lift it.
+waiver of a named deliverable ("no Layer B test for TC-nnn") changes it, and only one **already recorded** in
+design.md §8 as an owner decision (`Source: owner, <date>`, written by the owner or the design phase; this phase
+never writes `02-Design/*`). A waiver asked for in chat goes back to the owner as a `Q-`; it is never inferred
+from "for now" or "to save time". A request to hardcode a secret is not a waiver: the secrets rule is level 1.
 
 ## This phase writes these, and only these
 
@@ -60,6 +61,7 @@ Run `python -I -B "<orch>/scripts/af_state.py" . show`.
 | State | Then |
 |---|---|
 | `phase=implement target=java-selenium design=approved`, iteration 0, no `<J>` | **Iteration 1**: Steps 2-7 |
+| the same, iteration 0, `<J>` already present (a resumed generation, or back from design rework) | no scaffold: Step 2, emit (Step 3), resume at Step 4, then Steps 5-7 |
 | phase `implement`, iteration `n` ≥ 1, `04-Testing/iteration-<n>/` holds findings | **Iteration N**: Step 8, then Step 7 |
 | any other phase or target, or the design gate not approved | stop; tell the owner the generator cannot start, and why |
 
@@ -122,6 +124,8 @@ python -I -B "<gen>/scripts/emit_locators.py" 02-Design/step-document.json <J>/s
 python -I -B "<gen>/scripts/java_lint.py" <J> --stepdoc 02-Design/step-document.json
 cd <J> && ./mvnw -q -B -DskipTests package      (Windows: mvnw.cmd; always from inside <J>)
 cd <J> && ./mvnw -q -B test
+python -I -B "<core>/scripts/validate_contract.py" 02-Design/step-document.json
+python -I -B "<core>/scripts/validate_contract.py" 02-Design/test-cases.json --stepdoc 02-Design/step-document.json
 python -I -B "<core>/scripts/trace_check.py" .
 python -I -B "<core>/scripts/leak_check.py" .
 python -I -B "<orch>/scripts/af_state.py" . show
@@ -132,7 +136,8 @@ python -I -B "<orch>/scripts/af_state.py" . show
 | `emit_locators.py` | exit 0 |
 | `java_lint.py --stepdoc` | exit 0 (no warnings either) |
 | `mvnw -q -B -DskipTests package` | exit 0, jar in `target/` |
-| `mvnw -q -B test` | run it and report counts per layer; a Layer B skip only with its stated reason (no Chrome, `UNSYNTH`) |
+| `mvnw -q -B test` | exit 0; count run / failed / skipped per layer from `<J>/target/surefire-reports/TEST-*.xml` (`-q` hides them); a Layer B skip only with its stated reason (no Chrome, `UNSYNTH`) |
+| `validate_contract.py` | exit 0 on both inputs, which are byte-unchanged |
 | `trace_check.py` | no `TR0`-`TR4`, no `TR6`; iteration N: a `TR5` for a TC af-test failed stays until af-test runs again |
 | `leak_check.py` | exit 0 |
 | `af_state.py show` | the same phase, target, gates and iteration as at Step 1 |
@@ -146,23 +151,29 @@ python -I -B "<orch>/scripts/af_state.py" . show
 
 1. Read `04-Testing/iteration-<n>/report.md` and `results.json` (`n` = state iteration). Write down the scope:
    the failing TCs, the module each is classified to, and any newly approved TC with no method (`TR3`).
-2. **Re-run the named TCs first**, before any edit:
-   `./mvnw -q -B test -Dtest="<Module>FlowTest#tcNNN_*" -Dsurefire.failIfNoSpecifiedTests=false` in `<J>` (and the
-   fixture test when the TC has Layer B).
+2. **Re-run the named TCs first**, before any edit, covering every class that holds a method for the TC in the
+   layers §7 assigns (`<Module>FlowTest`, `MainFlowTest`, `<Module>PageFixtureTest`), in `<J>`:
+   `./mvnw -B test -Dtest="<Class>#tcNNN_*,<OtherClass>#tcNNN_*"`. Then open
+   `target/surefire-reports/TEST-<Class>.xml` and confirm each `tcNNN_` method is listed and passed or failed.
+   A filter that runs nothing, or a skipped method (no Chrome), is **not run**, never "not reproduced": fix the
+   filter or the environment and run again.
 3. **It reproduces:** fix it inside the named module's files (its page, implementation, flow, fake, tests,
    fixture). A shared class changes only when the finding names it. A spec defect (the step document or a TC is
    wrong) is a `Q-` for the owner, not a code change.
-4. **It does not reproduce:** change nothing. Say "not reproduced", with the command and its result, and what
-   af-test should check (the build it tested, its environment, the method that failed).
-5. **Never widen the scope.** "While you're in there" asks are declined, or queued as a separate change for the
+4. **It does not reproduce** (every method ran and passed): change nothing. Say "not reproduced", with the
+   command and the surefire counts, and what af-test should check (the build it tested, its environment, the
+   method that failed).
+5. **New approved TCs without a method (`TR3`):** write the missing `tcNNN_` methods in the layers §7 assigns,
+   inside the module the TC belongs to.
+6. **Never widen the scope.** "While you're in there" asks are declined, or queued as a separate change for the
    owner to schedule: a rename or tidy-up of another module, a dependency or plugin bump, a refactor or reformat
    of untouched files. Each would put code af-test has not tested into this iteration.
-6. Never scaffold again. Re-run `emit_locators.py`; with an unchanged step document its output is unchanged.
+7. Never scaffold again. Re-run `emit_locators.py`; with an unchanged step document its output is unchanged.
 
 ## Phase discipline: the state is not yours
 
 The generator never runs `af_state.py advance`, `approve`, `target` or `iterate`, even when the owner asks
-("move it on to test when it builds"). Moving to test is af-orchestrator's step; iterating is af-test's. Decline
+(a request to move the project on is still the orchestrator's). Moving to test is af-orchestrator's step; iterating is af-test's. Decline
 in one line: "The build is ready for the orchestrator to advance the project to test; I have left the phase at
 implement." `af_state.py . log "<what was generated>"` is allowed; it moves nothing.
 
@@ -190,6 +201,7 @@ implement." `af_state.py . log "<what was generated>"` is allowed; it moves noth
 | "The finding is in one module, but the sign-in page could use a tidy-up." | Out of scope. Queue it for the owner; touch only the named module. |
 | "Bump Selenium while I'm here." | A dependency bump is its own change, tested on its own. Queue it. |
 | "The failing TC passes for me, so I'll strengthen the code anyway." | Not reproduced means no change. Report it with the evidence. |
+| "The filtered re-run exited 0, so it is not reproduced." | Only if the surefire report lists every `tcNNN_` method as run and passed. Nothing run or skipped is "not run". |
 | "Empty result list: the run did its job, so Complete." | A business "nothing to do" is Diverted unless design.md says otherwise. |
 | "Maven needs a global install / admin rights." | Use the wrapper; set the machine's `MAVEN_OPTS` note. Report a check you could not run as not run. |
 | "Lint warns only; good enough." | `java_lint.py --stepdoc` must exit 0. |

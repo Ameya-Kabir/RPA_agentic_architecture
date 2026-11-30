@@ -348,12 +348,13 @@ A timeout surfaces as `PageException.Timeout`; the flow's `catch (PageException 
 
 Branch targets: `next` → carry on; `end` → `data.endRun()` and return the result `design.md` gives that branch
 (MainFlow stops): `Result.diverted(...)` (exit 2) for a business "nothing to do" unless `design.md` classifies it
-otherwise, `Result.complete(...)` (exit 0) when the run's job is done; `abort` → `Result.failure(...)`, or `Result.diverted(...)` when `design.md` classifies that branch as a
-business divert; a step id → structured `if`/`else` inside the flow (a backward jump becomes a bounded loop with the
-step's `max`); a module id → run that module's flow and return its result (control does not come back; MainFlow
-continues in `flow` order only if it was `COMPLETE` and the run was not ended). A `present:LOC_x` / `absent:LOC_x`
-condition becomes a page `boolean is…Shown()` probe with a short wait; any other condition (on parameters or
-outputs) is plain Java on `config` / `RunData`.
+otherwise, `Result.complete(...)` (exit 0) when the run's job is done; `abort` → `Result.failure(...)`, or
+`Result.diverted(...)` when `design.md` classifies that branch as a business divert; a step id → structured
+`if`/`else` inside the flow (a backward jump becomes a bounded loop with the step's `max`); a module id → run
+that module's flow and return its result (control does not come back; MainFlow continues in `flow` order only if
+it was `COMPLETE` and the run was not ended). A `present:LOC_x` / `absent:LOC_x` condition becomes a page
+`boolean is…Shown()` probe with a short wait; any other condition (on parameters or outputs) is plain Java on
+`config` / `RunData`.
 
 ```json
 {"id": "MOD_find_orders.S035", "action": "decision", "condition": "present:LOC_no_results",

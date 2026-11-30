@@ -422,7 +422,6 @@ def skill_md():
 
 
 class DocsTests(unittest.TestCase):
-    @unittest.skipUnless(skill_md(), "SKILL.md not written yet")
     def test_skill_md_is_lean_and_routes(self):
         text = skill_md()
         self.assertLessEqual(len(text.splitlines()), 250)
