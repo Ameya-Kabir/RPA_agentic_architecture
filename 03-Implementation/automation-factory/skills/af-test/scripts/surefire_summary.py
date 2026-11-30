@@ -24,6 +24,9 @@ Output is deterministic: cases sorted by id; "methods" maps each TC to {"<class>
 sorted by key; "failures" maps a failing TC to sorted "<ExceptionType> in <method>" strings. No
 message text, stack trace or other report content is copied (secrets/PHI never in reports).
 
+A cases file without a non-empty `cases` list of objects with ids is an error (SUM1), nothing written.
+Method keys keep only Class.tcNNN_name (any "(...)", "[n]" or display-name suffix is dropped, and
+parameterized invocations merge: fail if any fails, skip only if all skip).
 A malformed or unreadable report XML (or one declaring entities) gives an error finding that names
 the file only, exit 1, and nothing is written. Exit 0 clean, 1 error.
 """
@@ -40,6 +43,7 @@ from afcore import Finding  # noqa: E402
 
 METHOD_RE = re.compile(r"tc(\d{3})_")
 TYPE_RE = re.compile(r"[A-Za-z_$][A-Za-z0-9_$.]{0,150}")
+NAME_RE = re.compile(r"[A-Za-z0-9_$]+")
 BUILD_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _RANK = {"fail": 2, "pass": 1, "skip": 0}
 
@@ -48,6 +52,15 @@ class ReportError(Exception):
     def __init__(self, name):
         Exception.__init__(self, name)
         self.name = name
+
+
+class CasesError(Exception):
+    pass
+
+
+def _cases_ok(cs):
+    return (isinstance(cs, list) and len(cs) > 0
+            and all(isinstance(c, dict) and isinstance(c.get("id"), str) and c["id"] for c in cs))
 
 
 def _read_suite(path, name):
@@ -74,13 +87,17 @@ def _read_suite(path, name):
             etype = t if TYPE_RE.fullmatch(t) else ("Error" if bad.tag == "error" else "Failure")
         elif "skipped" in kids:
             status = "skip"
-        out.append(("TC-" + m.group(1), (el.get("classname") or "") + "." + method, status, etype))
+        # keep only Class.tcNNN_name: drop any "(...)" / "[n]" / display-name suffix
+        cls = re.match(r"[A-Za-z0-9_$.]*", el.get("classname") or "").group()
+        out.append(("TC-" + m.group(1), cls + "." + NAME_RE.match(method).group(), status, etype))
     return out
 
 
 def summarize(reports_dir, testcases, iteration, environment):
     """Build the af-results/1 dict. Raises ReportError(file name) on an unreadable report."""
     cs = testcases.get("cases") if isinstance(testcases, dict) else None
+    if not _cases_ok(cs):
+        raise CasesError()
     prio = {c["id"]: c.get("priority") for c in (cs or []) if isinstance(c, dict) and "id" in c}
     methods = {tc: {} for tc in prio}
     failures = {}
@@ -138,6 +155,8 @@ def main(argv=None):
         env["build_id"] = a.build_id
     try:
         doc = summarize(a.reports_dir, cases, a.iteration, env)
+    except CasesError:
+        return err("SUM1", os.path.basename(a.cases), "test cases file has no non-empty 'cases' list of entries with ids")
     except ReportError as e:
         return err("SUM4", e.name, "malformed or unreadable surefire report")
     afcore.dump_json(a.out, doc)

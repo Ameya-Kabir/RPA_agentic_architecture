@@ -159,6 +159,65 @@ class T(unittest.TestCase):
                           "--out", out, "--build-id", "a b;c")
         self.assertEqual(rc, 1)
 
+    def test_empty_or_bad_cases_is_error(self):
+        out = os.path.join(self.tmp, "results.json")
+        for bad in ({"schema": "af-testcases/1"}, {"cases": []}, {"cases": [{"priority": "P1"}]},
+                    {"cases": ["TC-001"]}, [1]):
+            p = os.path.join(self.tmp, "c.json")
+            afcore.dump_json(p, bad)
+            rc, text = self._cli(FIX, "--cases", p, "--iteration", "1", "--out", out)
+            self.assertEqual(rc, 1)
+            self.assertIn("c.json", text)
+            self.assertFalse(os.path.exists(out))
+
+    def test_parameterized_names_collapse_and_are_safe(self):
+        body = (tc("tc001_a(java.lang.String)[1] secret-1", "<failure type='e.X'/>")
+                + tc("tc001_a(java.lang.String)[2] secret-2")
+                + tc("tc002_b[1]", "<skipped/>") + tc("tc002_b[2]", "<skipped/>"))
+        r = self.run_(body, cases((1, "P1"), (2, "P1")))
+        self.assertEqual(r["cases"], {"TC-001": "fail", "TC-002": "skip"})
+        self.assertEqual(r["methods"]["TC-001"], {"c.T.tc001_a": "fail"})
+        self.assertEqual(r["failures"], {"TC-001": ["e.X in tc001_a"]})
+        self.assertNotIn("secret", json.dumps(r))
+
+    def test_four_digit_prefix_not_bound(self):
+        r = self.run_(tc("tc0010_x"), cases((1, "P1")))
+        self.assertEqual(r["cases"], {"TC-001": "skip"})
+
+    def test_same_method_in_two_files_merged(self):
+        suite(self.tmp, "a", tc("tc001_a", "<failure type='e.X'/>"))
+        suite(self.tmp, "b", tc("tc001_a"))
+        r = surefire_summary.summarize(self.tmp, cases((1, "P1")), 1, ENV)
+        self.assertEqual(r["cases"]["TC-001"], "fail")
+        self.assertEqual(r["methods"]["TC-001"], {"c.T.tc001_a": "fail"})
+
+    def test_entity_and_unreadable_rejected(self):
+        with open(os.path.join(self.tmp, "TEST-e.xml"), "w") as f:
+            f.write('<!DOCTYPE x [<!ENTITY a "b">]><testsuite/>')
+        with self.assertRaises(surefire_summary.ReportError) as cm:
+            surefire_summary.summarize(self.tmp, cases((1, "P1")), 1, ENV)
+        self.assertEqual(cm.exception.name, "TEST-e.xml")
+        os.remove(os.path.join(self.tmp, "TEST-e.xml"))
+        os.mkdir(os.path.join(self.tmp, "TEST-dir.xml"))  # a directory is not a file: ignored
+        with open(os.path.join(self.tmp, "TEST-u.xml"), "wb") as f:
+            f.write(b"\xff\xfe\x00garbage")
+        with self.assertRaises(surefire_summary.ReportError):
+            surefire_summary.summarize(self.tmp, cases((1, "P1")), 1, ENV)
+
+    def test_deterministic_bytes(self):
+        a, b = os.path.join(self.tmp, "a.json"), os.path.join(self.tmp, "b.json")
+        cf = self._cases_file(cases((3, "P2"), (1, "P1"), (2, "P3"), (4, "P3"), (5, "P1")))
+        for o in (a, b):
+            self.assertEqual(self._cli(FIX, "--cases", cf, "--iteration", "1", "--out", o)[0], 0)
+        with open(a, "rb") as fa, open(b, "rb") as fb:
+            self.assertEqual(fa.read(), fb.read())
+
+    def test_missing_or_invalid_priority_blocks(self):
+        for pr in (None, "P9", "p1"):
+            c = {"cases": [{"id": "TC-001"} if pr is None else {"id": "TC-001", "priority": pr}]}
+            r = surefire_summary.summarize(os.path.join(self.tmp, "x"), c, 1, {"maven": False})
+            self.assertEqual(r["verdict"], "INCOMPLETE")
+
 
 if __name__ == "__main__":
     unittest.main()
