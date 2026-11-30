@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -43,6 +44,20 @@ def stepdoc():
              "reqs": ["REQ-001"]}]}],
         "flow": ["MOD_orders"],
     }
+
+
+def one_word_stepdoc():
+    """Secrets and get_value outputs named with single common words (name, status, id, result)."""
+    doc = stepdoc()
+    doc["process"]["parameters"] += [{"name": "id", "type": "string", "required": True, "secret": True},
+                                     {"name": "name", "type": "string", "required": True, "secret": True}]
+    doc["locators"]["LOC_result"] = {"frames": [], "strategies": [{"by": "id", "value": "result"}]}
+    doc["modules"][0]["steps"] += [
+        {"id": "MOD_orders.S020", "action": "get_value", "locator": "LOC_status", "output": "status",
+         "reqs": ["REQ-001"]},
+        {"id": "MOD_orders.S030", "action": "get_value", "locator": "LOC_result", "output": "result",
+         "reqs": ["REQ-001"]}]
+    return doc
 
 
 class LintTestBase(unittest.TestCase):
@@ -164,7 +179,11 @@ class J3Tests(LintTestBase):
                           MAIN + "pages/selenium/SeleniumOrdersPage.java"])
         self.assertTrue(all(f.severity == "error" for f in fs))
 
+    def app(self):
+        self.put(MAIN + "App.java", "package com.acme.demo;\n\npublic final class App {\n}\n")
+
     def test_j3_retry_exempt_tests_comments_strings_fine(self):
+        self.app()
         self.put(MAIN + "core/Retry.java", java(
             "core", "class Retry {\n    void p() { LockSupport.parkNanos(10L); }\n}",
             ["java.util.concurrent.locks.LockSupport"]))
@@ -176,8 +195,19 @@ class J3Tests(LintTestBase):
         self.assertEqual(self.codes(self.lint(), "J3"), [])
 
     def test_j3_retry_name_elsewhere_not_exempt(self):
-        self.put(MAIN + "flows/core/Retry.java", java(
-            "flows.core", "class Retry {\n    void p() throws Exception { Thread.sleep(10L); }\n}"))
+        self.app()
+        for pkg in ("flows.core", "services.core", "core.extra.core"):
+            self.put(MAIN + pkg.replace(".", "/") + "/Retry.java", java(
+                pkg, "class Retry {\n    void p() throws Exception { Thread.sleep(10L); }\n}"))
+        fs = self.codes(self.lint(), "J3")
+        self.assertEqual(sorted(f.path.split(":")[0] for f in fs),
+                         [MAIN + "core/extra/core/Retry.java", MAIN + "flows/core/Retry.java",
+                          MAIN + "services/core/Retry.java"])
+
+    def test_j3_retry_without_app_base_not_exempt(self):
+        # <base> is the package folder holding App.java; without it nothing is exempt
+        self.put(MAIN + "core/Retry.java", java(
+            "core", "class Retry {\n    void p() { LockSupport.parkNanos(10L); }\n}"))
         self.assertEqual(len(self.codes(self.lint(), "J3")), 1)
 
 
@@ -241,6 +271,28 @@ class J5Tests(LintTestBase):
                   'page.enterPassword(config.secret("portal_credentials.password"));')
         self.assertEqual(self.codes(self.lint(self.write_stepdoc()), "J5"), [])
 
+    def test_j5_one_word_names_match_whole_identifiers_only(self):
+        doc = self.write_stepdoc(one_word_stepdoc())
+        self.flow('LOG.warn("MOD_x stopped: {}", e.getClass().getSimpleName());',   # output "name": method
+                  'LOG.info("module ended {}", r.status());',                       # output "status": method
+                  'LOG.debug("locator {}", s.id());',                               # secret "id": method
+                  'LOG.info("{}", statusCode);',                                    # a word inside a longer name
+                  'LOG.info("{}", userId);',
+                  'Result result = run(); LOG.info("{}", result);',                 # a Result: value-free
+                  'LOG.info("{}", status);',                                        # true positive
+                  'LOG.info("user {}", name);')                                     # true positive
+        fs = self.codes(self.lint(doc), "J5")
+        lines = sorted(int(f.path.rsplit(":", 1)[1]) for f in fs)
+        self.assertEqual(len(fs), 2, fs)
+        self.assertEqual(lines, [12, 13])
+
+    def test_j5_multi_word_accessor_methods(self):
+        self.flow('LOG.info("{}", data.getOrderStatus());',
+                  'LOG.info("{}", data.orderStatusCount());',
+                  'LOG.info("{}", data.status());')
+        fs = self.codes(self.lint(self.write_stepdoc()), "J5")
+        self.assertEqual([int(f.path.rsplit(":", 1)[1]) for f in fs], [6])
+
     def test_bad_stepdoc_is_j0(self):
         bad = os.path.join(self.tmp.name, "broken.json")
         with open(bad, "w", encoding="utf-8") as f:
@@ -292,6 +344,7 @@ class ProjectTests(LintTestBase):
                            capture_output=True, text=True, timeout=120)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(r.stdout.strip(), "")
+        self.assertEqual(java_lint.lint(out, self.write_stepdoc(one_word_stepdoc())), [])
 
     def test_missing_source_folder_is_j0(self):
         fs = java_lint.lint(os.path.join(self.tmp.name, "nowhere"))
@@ -313,7 +366,45 @@ class ProjectTests(LintTestBase):
 
 REFS = os.path.join(SKILL, "references")
 REPO = os.path.abspath(os.path.join(SKILL, "..", "..", "..", ".."))
-SCENARIO = os.path.join(REPO, "04-Testing", "scenarios", "af-design", "workspace", "02-Design")
+SCENARIOS = os.path.join(REPO, "04-Testing", "scenarios")
+# Names the spec itself uses in its examples (spec 7.4, 7.6): not scenario answers.
+SPEC_EXAMPLE_NAMES = frozenset(("portal_url", "portal_credentials"))
+
+
+def scenario_design_dirs():
+    """Every <scenario>/workspace/02-Design folder below 04-Testing/scenarios (os.scandir: brackets in the path)."""
+    out = []
+    if not os.path.isdir(SCENARIOS):
+        return out
+    with os.scandir(SCENARIOS) as it:
+        for e in sorted(it, key=lambda e: e.name):
+            d = os.path.join(e.path, "workspace", "02-Design")
+            if e.is_dir() and os.path.isdir(d):
+                out.append(d)
+    return out
+
+
+def scenario_terms(design):
+    """Locator/module ids, parameter/output names, strategy values and test inputs of one scenario."""
+    terms = set()
+    sd_path = os.path.join(design, "step-document.json")
+    if os.path.isfile(sd_path):
+        doc = afcore.load_json(sd_path)
+        locators = doc.get("locators") or {}
+        terms |= set(locators)
+        process = doc.get("process") or {}
+        terms |= {p["name"] for p in process.get("parameters") or [] if isinstance(p.get("name"), str)}
+        terms |= {o["name"] for o in process.get("outputs") or [] if isinstance(o.get("name"), str)}
+        for loc in locators.values():
+            terms |= {str(s["value"]) for s in (loc.get("strategies") or []) + (loc.get("frames") or [])}
+        for m in doc.get("modules") or []:
+            terms.add(m["id"])
+            terms |= {s["output"] for s in m.get("steps") or [] if isinstance(s.get("output"), str)}
+    tc_path = os.path.join(design, "test-cases.json")
+    if os.path.isfile(tc_path):
+        for c in afcore.load_json(tc_path).get("cases") or []:
+            terms |= {str(v) for v in (c.get("inputs") or {}).values()}
+    return terms
 
 
 def ref(name):
@@ -343,19 +434,17 @@ class DocsTests(unittest.TestCase):
                        "Assumptions.abort", "UNSYNTH"):
             self.assertIn(needle, text)
 
-    @unittest.skipUnless(os.path.isdir(SCENARIO), "scenario workspace not present")
+    @unittest.skipUnless(scenario_design_dirs(), "no scenario workspace present")
     def test_docs_do_not_seed_scenario_answers(self):
-        doc = afcore.load_json(os.path.join(SCENARIO, "step-document.json"))
-        cases = afcore.load_json(os.path.join(SCENARIO, "test-cases.json"))
-        terms = set(doc["locators"]) | {m["id"] for m in doc["modules"]}
-        terms |= {p["name"] for p in doc["process"]["parameters"]} | {o["name"] for o in doc["process"]["outputs"]}
-        for loc in doc["locators"].values():
-            terms |= {str(s["value"]) for s in loc.get("strategies", []) + loc.get("frames", [])}
-        for c in cases["cases"]:
-            terms |= {str(v) for v in (c.get("inputs") or {}).values()}
-        terms -= {"portal_url"}  # the spec's own example parameter (spec 7.4), not a scenario answer
+        terms = set()
+        for design in scenario_design_dirs():
+            terms |= scenario_terms(design)
+        terms -= SPEC_EXAMPLE_NAMES
         text = ref("java-selenium-standards.md") + ref("generation-method.md")
-        self.assertEqual(sorted(t for t in terms if len(t) >= 4 and t in text), [])
+        # whole tokens: a scenario value inside a longer identifier (enterPassword) is not that value
+        hits = [t for t in terms if len(t) >= 4
+                and re.search(r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])" % re.escape(t), text)]
+        self.assertEqual(sorted(hits), [])
 
 
 if __name__ == "__main__":

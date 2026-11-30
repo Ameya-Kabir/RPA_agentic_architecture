@@ -20,7 +20,7 @@ src/main/java/<base>/
   config/AppConfig.java          template: get(key) for settings, secret(name) for secrets (env AF_<NAME>)
   core/                          template: Result, Retry, LocatorSpec, Locators, Waits, DriverFactory
   pages/<Module>Page.java        one interface per portal module (plain Java types only)
-  pages/PageException.java       why a page step failed: Timeout, Stale, NotClickable, SessionExpired, NotFound
+  pages/PageException.java       why a page step failed: Timeout, Stale, NotClickable, SessionExpired, NotFound, BrowserError
   pages/selenium/Selenium<Module>Page.java   the implementation; all WebDriver code lives here
   pages/selenium/PageActions.java            turns Selenium exceptions into PageException kinds
   services/<Name>.java           interface for non-UI work (file_op, api_call, db_query, mail_*)
@@ -49,9 +49,12 @@ src/test/resources/fixtures/*.html   sanitized or synthesized fixture pages, nev
    interfaces, `AppConfig`, `Result`, `Retry` and model classes.
 3. **Pages hold all WebDriver code.** Only `pages/selenium/*`, `core/*` and `App` touch Selenium. A page method finds
    elements through `Locators`/`Waits` by locator id and wraps its body in `PageActions.on/run`, so a Selenium
-   exception never leaves a page: it becomes a `PageException` kind that names the locator id only.
+   exception never leaves a page: it becomes a `PageException` kind that names the locator id only. `PageActions`
+   maps the five known kinds, then catches `WebDriverException` last (frame gone, alert open, invalid selector,
+   `Locators`' own lookup errors) as `PageException.BrowserError`, keeping only the exception's class name. Import
+   Selenium's `TimeoutException` / `NoSuchElementException` (`org.openqa.selenium`), not the `java.util` ones.
 4. **No selector strings outside `locators.json`.** Pages refer to locators by id constants
-   (`private static final String LOC_SIGN_IN = "LOC_sign_in";`). A string literal in `pages/` or `flows/` that looks
+   (`private static final String LOC_GO_BUTTON = "LOC_go_button";`). A string literal in `pages/` or `flows/` that looks
    like a selector (`//`, `[@`, `css=`, `xpath=`, a CSS `#id`) or a `By.id/name/xpath/cssSelector/className/
    linkText/partialLinkText(...)` call is an error (`J2`). The one exception: `By.tagName("td"|"th"|"tr")` to read
    the cells of a row that was found through `Locators` (structure, not a selector). A missing locator is added to
@@ -79,7 +82,7 @@ Over the limit, split along the step document: one flow per module; a long modul
 |---|---|---|
 | module classes | `MOD_<snake>` → PascalCase | `MOD_find_orders` → `FindOrdersPage`, `SeleniumFindOrdersPage`, `FindOrdersFlow`, `FakeFindOrdersPage`, `FindOrdersFlowTest`, `FindOrdersPageFixtureTest` |
 | page methods | verb first, lowerCamel, named for the business intent | `enterUserName`, `clickSignIn`, `chooseRegion`, `readStatusOfRow`, `waitForMainMenu`, `isCodePromptShown` |
-| locator constants | `LOC_<UPPER>` = the step-document id | `LOC_SIGN_IN = "LOC_sign_in"` |
+| locator constants | `LOC_<UPPER>` = the step-document id | `LOC_GO_BUTTON = "LOC_go_button"` |
 | config keys | the step-document parameter name, exactly | `config.get("portal_url")` |
 | secrets | the parameter name (`.field` for a credential part) | `config.secret("portal_credentials.password")` → env `AF_PORTAL_CREDENTIALS_PASSWORD` |
 | Java fields/vars | lowerCamel of the snake name | `order_ref` → `orderRef` |
@@ -92,7 +95,8 @@ A comment at each flow statement names its step id (`// S050 click`), so the cod
 - **Never pause.** No `Thread.sleep`, `TimeUnit.X.sleep`, any `sleep(...)`, `LockSupport.park*` or
   `Object.wait(timeout)` in main sources (`J3`, error). Wait for a condition instead.
 - **The only place allowed to pause is `core/Retry.java`** (template): its bounded backoff between attempts. `J3`
-  exempts exactly that file (`<base>/core/Retry.java`, not one of that name under `flows/` or `pages/`).
+  exempts exactly `<base>/core/Retry.java`, `<base>` being the package folder that holds `App.java`; a
+  `Retry.java` anywhere else (`flows/core/`, `services/core/`, ...) is flagged.
 - **Waits** (`core/Waits`, every one also with a `Map<String, String> params` overload for `${name}` locators):
 
   | Method | Returns when |
@@ -108,9 +112,9 @@ A comment at each flow statement names its step id (`// S050 click`), so the cod
   default passed to its constructor. Waiting for something that is not an element (a downloaded file) uses
   `new FluentWait<>(thing).withTimeout(t).pollingEvery(...).until(...)` — still no sleep.
 - **Retry** only transient failures, in the flow, with `Retry.times(n, backoff, action, PageException.Stale.class,
-  PageException.NotClickable.class)`: at most 3 attempts, backoff ≤ 1 s. Never retry `Timeout`, `SessionExpired`
-  or `NotFound`, and never repeat an action that may already have had its effect (a submit, a payment, a send)
-  unless the step document says it is safe.
+  PageException.NotClickable.class)`: at most 3 attempts, backoff ≤ 1 s. Never retry `Timeout`,
+  `SessionExpired`, `NotFound` or `BrowserError`, and never repeat an action that may already have had its effect
+  (a submit, a payment, a send) unless the step document says it is safe.
 
 ## 6. Configuration and secrets
 
@@ -135,8 +139,11 @@ A comment at each flow statement names its step id (`// S050 click`), so the cod
   messages (they can quote page HTML), or `RunData` contents (its `toString` gives counts only).
 - `J5` flags a logging call (`LOG/log/logger.trace|debug|info|warn|error|log`, `System.out/err.print*`) whose
   arguments call `secret(...)`; with `--stepdoc` also one whose arguments name a secret parameter or a `get_value`
-  output (an identifier containing the name's words, e.g. `portalCredentialsUsername`, or the name passed as a string
-  to a nested call, e.g. `props.getProperty("api_token")`). The lint is a backstop; review still applies.
+  output: a variable equal to a one-word name (`status`, not `statusCode`), a variable containing a multi-word
+  name's words (`portalCredentialsUsername`), the accessor of a multi-word name (`orderStatus()`,
+  `getOrderStatus()`), or the name passed as a string to a nested call (`props.getProperty("api_token")`). Other
+  method names (`r.status()`, `getSimpleName()`) and variables declared as `Result` never count. The lint is a
+  backstop; review still applies.
 - Model records holding portal data override `toString` to hide values (`OrderRow[2 fields]`).
 
 ## 8. Results and exit codes
@@ -182,7 +189,7 @@ Run it after every generation pass; exit 0 clean, 1 any error, 2 warnings only. 
 | `J0` | error | project has no `src/main/java`, or the step document cannot be read | point at the Maven project; fix the path |
 | `J1` | error | flow code (main or test `flows/`) uses Selenium or `WebDriver`/`WebElement`/`Locators`/`Waits`/`DriverFactory` | move the code into a page method |
 | `J2` | error | selector-like literal or `By.<selector>(...)` in main `pages/` or `flows/` | add/fix the locator in the step document, use its id |
-| `J3` | error | `sleep`, `LockSupport.park*` or `Object.wait(timeout)` in main sources (not `core/Retry.java`) | wait on a condition with `Waits` / `FluentWait` |
+| `J3` | error | `sleep`, `LockSupport.park*` or `Object.wait(timeout)` in main sources (not `<base>/core/Retry.java`) | wait on a condition with `Waits` / `FluentWait` |
 | `J4` | warn / error | flow file > 300 lines / page file > 400 lines; error above 450 / 600 | split (section 3) |
 | `J5` | error | logging call passes `secret(...)`, or (with `--stepdoc`) names a secret parameter or `get_value` output | log the step id or a count instead |
 | `J6` | warn | test method in test `flows/` or `pages/` not named `tcNNN_…` | rename to the TC it proves, or drop the annotation |

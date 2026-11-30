@@ -14,12 +14,16 @@ A package folder named `flows` or `pages` (at any depth below src/{main,test}/ja
             `xpath=` or a CSS `#id`; or a By.id/name/xpath/cssSelector/className/linkText/partialLinkText call
             (By.tagName for the cells of a row found through Locators is allowed)
   J3 error  a pause in main sources: Thread.sleep, TimeUnit.X.sleep, any sleep(...), LockSupport.park*,
-            Object.wait(timeout). core/Retry.java (outside flows/ and pages/) is the one exemption
+            Object.wait(timeout). Exactly <base>/core/Retry.java is exempt, <base> being the package folder
+            that holds App.java (no App.java: nothing is exempt)
   J4 warn   main flows/ file over 300 lines or pages/ file over 400 lines; error over 1.5x (450 / 600)
   J5 error  a logging call (LOG/log/logger/... .trace|debug|info|warn|error|log, System.out/err.print*) whose
             arguments call secret(...) (always), or - with --stepdoc - name a secret process parameter or a
-            get_value output (an identifier whose words contain the name's words, or the name as a string
-            argument of a nested call such as get("api_token"))
+            get_value output: an identifier equal to a one-word name (status, not statusCode), an identifier
+            whose words contain a multi-word name (portalCredentialsUsername), a method that is the accessor
+            of a multi-word name (orderStatus(), getOrderStatus()), or the name as a string argument of a
+            nested call such as get("api_token"). Other method names (r.status(), s.id()) and variables
+            declared as Result never count
   J6 warn   a @Test/@ParameterizedTest/@RepeatedTest/@TestFactory/@TestTemplate method in src/test/java
             flows/ or pages/ whose name does not match tc<3 digits>_<name>
 
@@ -61,6 +65,7 @@ LOG_CALL_RE = re.compile(
     r"\b(?:[\w$]*(?:log|LOG|Log|logger|LOGGER|Logger)[\w$]*\s*\.\s*(?:trace|debug|info|warn|error|log)"
     r"|System\s*\.\s*(?:out|err)\s*\.\s*(?:print|println|printf|format))\s*\(")
 SECRET_CALL_RE = re.compile(r"\.\s*secret\s*\(")
+RESULT_VAR_RE = re.compile(r"\bResult\s+([A-Za-z_$][\w$]*)")  # core.Result variables: messages are value-free
 IDENT_RE = re.compile(r"[A-Za-z_$][\w$]*")
 TEST_ANN_RE = re.compile(r"@(?:org\s*\.\s*junit\s*\.\s*jupiter\s*\.\s*(?:api|params)\s*\.\s*)?"
                          r"(Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate)\b")
@@ -213,9 +218,27 @@ def check_j4(src, limit, kind):
     return []
 
 
+def _names(ident_words, is_call, name_words):
+    """Does an identifier in a logging call name the secret/output with these words?
+
+    A method name (identifier followed by '(') counts only as the accessor of a multi-word name: orderStatus() or
+    getOrderStatus() / readOrderStatus() for order_status; r.status(), s.id() and getSimpleName() never match. A
+    one-word name must be the whole identifier (status, not statusCode); a multi-word name may sit inside a longer
+    one (portalCredentialsUsername names portal_credentials)."""
+    if is_call:
+        if len(name_words) < 2:
+            return False
+        bare = ident_words[1:] if ident_words[:1] in (["get"], ["read"]) else ident_words
+        return bare == name_words or ident_words == name_words
+    if len(name_words) == 1:
+        return ident_words == name_words
+    return _contains(ident_words, name_words)
+
+
 def check_j5(src, sensitive):
     """sensitive: [(name, words, what)] from the step document (may be empty)."""
     out = []
+    result_vars = set(RESULT_VAR_RE.findall(src.code))
     for m in LOG_CALL_RE.finditer(src.code):
         open_at = m.end() - 1
         close = _close_paren(src.code, open_at)
@@ -224,9 +247,10 @@ def check_j5(src, sensitive):
         if SECRET_CALL_RE.search(args):
             reason = "passes AppConfig.secret(...)"
         if reason is None and sensitive:
-            idents = [words(t) for t in IDENT_RE.findall(args)]
+            idents = [(words(t.group(0)), args[t.end():].lstrip().startswith("("))
+                      for t in IDENT_RE.finditer(args) if t.group(0) not in result_vars]
             for name, ws, what in sensitive:
-                if any(_contains(iw, ws) for iw in idents):
+                if any(_names(iw, call, ws) for iw, call in idents):
                     reason = "names %s '%s'" % (what, name)
                     break
             if reason is None:
@@ -319,14 +343,16 @@ def lint(project_dir, stepdoc_path=None):
             return [Finding("J0", "error", os.path.basename(stepdoc_path),
                             "step document unreadable (%s)" % type(e).__name__)]
     findings = []
-    for parts, src in _sources(project_dir, "main"):
+    main = _sources(project_dir, "main")
+    bases = {tuple(parts[:-1]) for parts, _ in main if parts[-1] == "App.java"}  # <base>: the folder of App.java
+    for parts, src in main:
         dirs = parts[:-1]
         flows, pages = "flows" in dirs, "pages" in dirs
         if flows:
             findings += check_j1(src)
         if flows or pages:
             findings += check_j2(src)
-        retry = parts[-2:] == ["core", "Retry.java"] and not flows and not pages
+        retry = parts[-2:] == ["core", "Retry.java"] and tuple(parts[:-2]) in bases
         if not retry:
             findings += check_j3(src)
         if flows:

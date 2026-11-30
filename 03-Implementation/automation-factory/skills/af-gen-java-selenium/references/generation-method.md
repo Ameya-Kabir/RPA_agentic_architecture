@@ -104,14 +104,27 @@ public class PageException extends RuntimeException {
     public static final class NotFound extends PageException {         // not retried
         public NotFound(String locatorId) { super(locatorId, "not found"); }
     }
+    public static final class BrowserError extends PageException {     // any other Selenium error; not retried
+        public BrowserError(String locatorId, String errorType) { super(locatorId, "browser error " + errorType); }
+    }
 }
 ```
 
-`pages/selenium/PageActions.java` — every page method body runs through it; Selenium messages (which can quote page
-HTML) are dropped:
+`pages/selenium/PageActions.java` — every page method body runs through it, so no Selenium exception leaves a page.
+Selenium messages (which can quote page HTML) are dropped; `BrowserError` keeps only the exception's class name.
+The imports matter: `TimeoutException` and `NoSuchElementException` also exist in `java.util(.concurrent)`.
 
 ```java
 package com.acme.demo.pages.selenium;
+
+import com.acme.demo.pages.PageException;
+import java.util.function.Supplier;
+import org.openqa.selenium.ElementNotInteractableException;
+import org.openqa.selenium.NoSuchElementException;
+import org.openqa.selenium.NoSuchSessionException;
+import org.openqa.selenium.StaleElementReferenceException;
+import org.openqa.selenium.TimeoutException;
+import org.openqa.selenium.WebDriverException;
 
 final class PageActions {
 
@@ -128,6 +141,8 @@ final class PageActions {
             throw new PageException.SessionExpired(locatorId);
         } catch (NoSuchElementException e) {
             throw new PageException.NotFound(locatorId);
+        } catch (WebDriverException e) {   // last: NoSuchFrame, UnhandledAlert, InvalidSelector, Locators' own errors
+            throw new PageException.BrowserError(locatorId, e.getClass().getSimpleName());
         }
     }
 
@@ -140,8 +155,10 @@ final class PageActions {
 A Selenium page holds `WebDriver driver`, `Locators locators` and a default `Duration timeout`, all from its
 constructor, plus one `private static final String LOC_… = "LOC_…";` per locator it uses.
 
-`model/RunData.java` holds the outputs (one field per `process.outputs` entry and per `get_value` /
-`extract_table` output), an `endRun()` / `ended()` flag for `goto end`, and a `toString` that gives counts only.
+`model/RunData.java` holds the outputs: one field per `process.outputs` entry and per `get_value` /
+`extract_table` output, named after it in lowerCamel (`order_status` → `orderStatus()`); an output written inside
+a loop body is a `List` with one entry per pass. It also has an `endRun()` / `ended()` flag for `goto end`, and a
+`toString` that gives counts only.
 
 ## 5. Worked examples, one per action family
 
@@ -151,10 +168,10 @@ Step document (excerpt):
 
 ```json
 {"id": "MOD_sign_in.S010", "action": "navigate", "value": "${portal_url}"},
-{"id": "MOD_sign_in.S020", "action": "set_value", "locator": "LOC_user_name", "value": "${portal_credentials.username}"},
+{"id": "MOD_sign_in.S020", "action": "set_value", "locator": "LOC_account_field", "value": "${portal_credentials.username}"},
 {"id": "MOD_sign_in.S030", "action": "set_value", "locator": "LOC_pass_phrase", "value": "${portal_credentials.password}"},
 {"id": "MOD_sign_in.S040", "action": "select_option", "locator": "LOC_region", "value": "${region}"},
-{"id": "MOD_sign_in.S050", "action": "click", "locator": "LOC_sign_in"}
+{"id": "MOD_sign_in.S050", "action": "click", "locator": "LOC_go_button"}
 ```
 
 Page interface and implementation:
@@ -162,17 +179,27 @@ Page interface and implementation:
 ```java
 public interface SignInPage {
     void open(String url);                 // S010 navigate
-    void enterUserName(String userName);   // S020 set_value LOC_user_name
+    void enterUserName(String userName);   // S020 set_value LOC_account_field
     void enterPassword(String password);   // S030 set_value LOC_pass_phrase
     void chooseRegion(String region);      // S040 select_option LOC_region
-    void clickSignIn();                    // S050 click LOC_sign_in
+    void clickSignIn();                    // S050 click LOC_go_button
     // ...
 }
 
+// pages/selenium/SeleniumSignInPage.java
+import com.acme.demo.core.Locators;
+import com.acme.demo.core.Waits;
+import com.acme.demo.pages.SignInPage;
+import java.time.Duration;
+import org.openqa.selenium.TimeoutException;        // for probes; never java.util.concurrent.TimeoutException
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
+import org.openqa.selenium.support.ui.Select;
+
 public final class SeleniumSignInPage implements SignInPage {
-    private static final String LOC_USER_NAME = "LOC_user_name";
+    private static final String LOC_ACCOUNT_FIELD = "LOC_account_field";
     private static final String LOC_REGION = "LOC_region";
-    private static final String LOC_SIGN_IN = "LOC_sign_in";
+    private static final String LOC_GO_BUTTON = "LOC_go_button";
     // ...
     @Override
     public void open(String url) {
@@ -181,7 +208,7 @@ public final class SeleniumSignInPage implements SignInPage {
 
     @Override
     public void enterUserName(String userName) {
-        PageActions.run(LOC_USER_NAME, () -> type(LOC_USER_NAME, userName));
+        PageActions.run(LOC_ACCOUNT_FIELD, () -> type(LOC_ACCOUNT_FIELD, userName));
     }
 
     @Override
@@ -192,7 +219,7 @@ public final class SeleniumSignInPage implements SignInPage {
 
     @Override
     public void clickSignIn() {
-        PageActions.run(LOC_SIGN_IN, () -> Waits.clickable(driver, locators, LOC_SIGN_IN, timeout).click());
+        PageActions.run(LOC_GO_BUTTON, () -> Waits.clickable(driver, locators, LOC_GO_BUTTON, timeout).click());
     }
 
     private void type(String id, String value) {
@@ -234,6 +261,16 @@ The other input actions follow the same shape: `keypress` →
 
 ```java
 // page: rows come from Locators; cells by tag name (the one allowed By, see standards 2.4)
+import com.acme.demo.core.Locators;
+import com.acme.demo.core.Waits;
+import com.acme.demo.model.OrderRow;
+import java.util.ArrayList;
+import java.util.List;
+import org.openqa.selenium.By;
+import org.openqa.selenium.TimeoutException;        // Selenium's, not java.util.concurrent's
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.WebElement;
+
 @Override
 public String readStatusOfRow(int row) {
     return PageActions.on(LOC_ORDER_ROWS, () -> cells(row).get(STATUS_CELL).getText().strip());
@@ -266,7 +303,7 @@ public boolean isOrderHeadingShown() {
 
 ```java
 // flow
-data.rowStatuses().add(page.readStatusOfRow(row));                        // S010 get_value -> RunData
+data.orderStatus().add(page.readStatusOfRow(row));                        // S010 get_value -> RunData.orderStatus
 data.orders(page.readOrderTable());                                       // S060 extract_table -> RunData
 if (!page.isOrderHeadingShown()) {                                        // S080 assert
     return Result.failure("MOD_find_orders.S080: order page did not open", null);
@@ -325,7 +362,8 @@ outputs) is plain Java on `config` / `RunData`.
 ```
 
 ```java
-// page probe for a decision
+// page probe for a decision (imports as in B: org.openqa.selenium.TimeoutException, java.time.Duration)
+// A probe answers false when its wait times out; Layer A fakes answer the same way (section 7).
 @Override
 public boolean isNoResultsShown() {
     return PageActions.on(LOC_NO_RESULTS, () -> {
@@ -390,6 +428,13 @@ and quits the driver in `finally`.
 clicks, then waits for a new complete file with `FluentWait` (no sleep):
 
 ```java
+import com.acme.demo.pages.PageException;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Set;
+import org.openqa.selenium.TimeoutException;        // FluentWait throws Selenium's TimeoutException
+import org.openqa.selenium.support.ui.FluentWait;
+
 @Override
 public Path downloadExport(Path downloadDir, Duration t) {
     Set<Path> before = files(downloadDir);
@@ -504,11 +549,25 @@ throws, so a test never passes by accident.
 | `absent` | `awaitPresent` throws `PageException.Timeout`; `awaitAbsent` succeeds; `is…Shown()` false; `rows` 0 |
 | `rows:n` | `count…()` returns n; tables give n invented rows (`sample_ref_1`, …); `rows:0` counts as absent |
 | `value:<v>` | `read…()` returns `<v>` (invented by af-requirements) |
-| `error:timeout` / `error:session_expired` | every touch throws `PageException.Timeout` / `SessionExpired` |
-| `error:stale` / `error:not_clickable` | the first touch throws `Stale` / `NotClickable`, later touches act as `present` (proves the retry path) |
+| `error:timeout` | actions and waits throw `PageException.Timeout` on every touch; a probe `is…Shown()` answers false (the real probe catches its timeout) |
+| `error:session_expired` | every touch, probes included, throws `PageException.SessionExpired` |
+| `error:stale` / `error:not_clickable` | actions and waits: the first touch throws `Stale` / `NotClickable`, later touches act as `present` (proves the retry path); a probe answers true (waits ignore stale elements) |
+| `error:<other>` | `IllegalArgumentException` (not in the contract) |
 
 ```java
+/**
+ * The page_states of one test case over the module's happy-path defaults:
+ * LOC_x -> present | absent | rows:n | value:v | error:timeout|stale|not_clickable|session_expired.
+ * On actions and waits (awaitPresent, awaitAbsent, rows, value) error:stale and error:not_clickable fail the
+ * first touch only, then behave as present (the retry path); error:timeout and error:session_expired fail every
+ * touch. Probes (isPresent: decisions, asserts) behave like the real page's probe, which catches the timeout:
+ * error:timeout answers false, error:session_expired throws, error:stale / error:not_clickable answer true.
+ * A locator in neither map is a test bug.
+ */
 public final class PageStates {
+
+    private static final Set<String> ERRORS = Set.of("timeout", "stale", "not_clickable", "session_expired");
+
     private final Map<String, String> states = new HashMap<>();
     private final Set<String> failedOnce = new HashSet<>();
     private final Map<String, Integer> touches = new HashMap<>();
@@ -518,9 +577,13 @@ public final class PageStates {
         states.putAll(caseStates);
     }
 
-    public int touches(String loc) { return touches.getOrDefault(loc, 0); }
+    /** How often a fake method touched {@code loc} (retries included). */
+    public int touches(String loc) {
+        return touches.getOrDefault(loc, 0);
+    }
 
-    public void touch(String loc) {                       // every fake method calls this first
+    /** Every fake method calls this first for each locator it uses. */
+    public void touch(String loc) {
         touches.merge(loc, 1, Integer::sum);
         String s = raw(loc);
         if (!s.startsWith("error:")) {
@@ -529,22 +592,54 @@ public final class PageStates {
         switch (s.substring("error:".length())) {
             case "timeout" -> throw new PageException.Timeout(loc);
             case "session_expired" -> throw new PageException.SessionExpired(loc);
-            case "stale" -> { if (failedOnce.add(loc)) { throw new PageException.Stale(loc); } }
-            case "not_clickable" -> { if (failedOnce.add(loc)) { throw new PageException.NotClickable(loc); } }
+            case "stale" -> {
+                if (failedOnce.add(loc)) {
+                    throw new PageException.Stale(loc);
+                }
+            }
+            case "not_clickable" -> {
+                if (failedOnce.add(loc)) {
+                    throw new PageException.NotClickable(loc);
+                }
+            }
             default -> throw new IllegalArgumentException("unknown page_state " + s + " for " + loc);
         }
     }
 
+    /** A probe (decision present:LOC_x, assert visible): answers like the real page's is...Shown(). */
     public boolean isPresent(String loc) {
-        touch(loc);
-        String s = effective(loc);
-        return !s.equals("absent") && !s.equals("rows:0");
+        touches.merge(loc, 1, Integer::sum);
+        switch (raw(loc)) {
+            case "error:timeout" -> {
+                return false;
+            }
+            case "error:session_expired" -> throw new PageException.SessionExpired(loc);
+            case "error:stale", "error:not_clickable" -> {
+                return true;
+            }
+            default -> {
+                return shown(effective(loc));
+            }
+        }
     }
 
-    public void awaitPresent(String loc) { if (!isPresent(loc)) { throw new PageException.Timeout(loc); } }
+    /** wait visible / present / clickable, and every action on the element: Timeout when the case says absent. */
+    public void awaitPresent(String loc) {
+        touch(loc);
+        if (!shown(effective(loc))) {
+            throw new PageException.Timeout(loc);
+        }
+    }
 
-    public void awaitAbsent(String loc) { if (isPresent(loc)) { throw new PageException.Timeout(loc); } }
+    /** wait absent: Timeout when the element stays. */
+    public void awaitAbsent(String loc) {
+        touch(loc);
+        if (shown(effective(loc))) {
+            throw new PageException.Timeout(loc);
+        }
+    }
 
+    /** loop over rows:LOC_x, extract_table. */
     public int rows(String loc) {
         touch(loc);
         String s = effective(loc);
@@ -554,6 +649,7 @@ public final class PageStates {
         return s.equals("absent") ? 0 : 1;
     }
 
+    /** get_value: the invented value of the case. */
     public String value(String loc) {
         awaitPresent(loc);
         String s = effective(loc);
@@ -561,6 +657,10 @@ public final class PageStates {
             throw new IllegalStateException("test case gives no value:<v> for " + loc);
         }
         return s.substring("value:".length());
+    }
+
+    private static boolean shown(String state) {
+        return !state.equals("absent") && !state.equals("rows:0");
     }
 
     private String raw(String loc) {
@@ -573,6 +673,9 @@ public final class PageStates {
 
     private String effective(String loc) {
         String s = raw(loc);
+        if (s.startsWith("error:") && !ERRORS.contains(s.substring("error:".length()))) {
+            throw new IllegalArgumentException("unknown page_state " + s + " for " + loc);
+        }
         return s.startsWith("error:") ? "present" : s;
     }
 }
@@ -585,8 +688,8 @@ public final class FakeSignInPage implements SignInPage {
     private final PageStates states;
     private final List<String> steps = new ArrayList<>();
     // ...
-    @Override public void enterUserName(String userName) { states.awaitPresent("LOC_user_name"); steps.add("enterUserName"); }
-    @Override public void clickSignIn() { states.awaitPresent("LOC_sign_in"); steps.add("clickSignIn"); }
+    @Override public void enterUserName(String userName) { states.awaitPresent("LOC_account_field"); steps.add("enterUserName"); }
+    @Override public void clickSignIn() { states.awaitPresent("LOC_go_button"); steps.add("clickSignIn"); }
     @Override public boolean isCodePromptShown() { return states.isPresent("LOC_code_prompt"); }
     @Override public void waitForMainMenu(Duration timeout) { states.awaitPresent("LOC_main_menu"); steps.add("waitForMainMenu"); }
 }
@@ -611,8 +714,8 @@ The flow test — one method per test case, named `tcNNN_<camelCaseTitle>`, asse
 ```java
 class SignInFlowTest {
     private static final Map<String, String> HAPPY = Map.of(
-            "LOC_user_name", "present", "LOC_pass_phrase", "present", "LOC_region", "present",
-            "LOC_sign_in", "present", "LOC_code_prompt", "absent", "LOC_main_menu", "present");
+            "LOC_account_field", "present", "LOC_pass_phrase", "present", "LOC_region", "present",
+            "LOC_go_button", "present", "LOC_code_prompt", "absent", "LOC_main_menu", "present");
     private static final AppConfig CONFIG = TestConfig.of(
             Map.of("portal_url", "http://localhost/fixture/sign-in.html", "region", "North"),
             Map.of("portal_credentials.username", "sample_user", "portal_credentials.password", "sample_pw"));
@@ -631,10 +734,10 @@ class SignInFlowTest {
     }
 
     @Test
-    void tc003_staleSignInButtonIsRetried() {                 // page_states {"LOC_sign_in": "error:stale"}
-        Result r = run(Map.of("LOC_sign_in", "error:stale"));
+    void tc003_staleSignInButtonIsRetried() {                 // page_states {"LOC_go_button": "error:stale"}
+        Result r = run(Map.of("LOC_go_button", "error:stale"));
         assertEquals(Result.Status.COMPLETE, r.status());
-        assertEquals(2, states.touches("LOC_sign_in"));
+        assertEquals(2, states.touches("LOC_go_button"));
     }
 
     @Test
@@ -691,7 +794,7 @@ class SignInPageFixtureTest {
     @Test
     void tc001_signInFieldsAcceptInputAndMenuAppears() {
         page.enterUserName("sample_user");
-        assertEquals("sample_user", locators.find(driver, "LOC_user_name").getDomProperty("value")); // round-trip
+        assertEquals("sample_user", locators.find(driver, "LOC_account_field").getDomProperty("value")); // round-trip
         page.chooseRegion("South");
         page.clickSignIn();
         page.waitForMainMenu(T);               // LOC_main_menu sits in an iframe: proves the frame path
