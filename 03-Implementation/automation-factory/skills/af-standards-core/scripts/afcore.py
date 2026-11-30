@@ -110,6 +110,20 @@ def maven_cmd(project_dir, windows=None):
     return [path]
 
 
+def maven_env(base=None, windows=None):
+    """A copy of `base` (default os.environ) for running Maven. On Windows MAVEN_OPTS also gets
+    -Djavax.net.ssl.trustStoreType=Windows-ROOT unless it already sets a trust store type: Java then trusts the OS
+    certificate store, which holds roots (e.g. of a TLS-inspecting proxy) Java's own cacerts lacks. Certificate
+    checks stay on. `windows` defaults to os.name == "nt"."""
+    env = dict(os.environ if base is None else base)
+    if windows is None:
+        windows = os.name == "nt"
+    opts = env.get("MAVEN_OPTS", "")
+    if windows and "trustStoreType" not in opts:
+        env["MAVEN_OPTS"] = (opts + " -Djavax.net.ssl.trustStoreType=Windows-ROOT").strip()
+    return env
+
+
 def classify_text(tag, text):
     """'keep' only for label-like tags (not <a>), <= 40 chars, no digit, no '@'; else 'replace'."""
     t = (text or "").strip()

@@ -37,15 +37,6 @@ def walk(root):
     return sorted(out)
 
 
-def maven_env():
-    """os.environ; on Windows Java also trusts the OS certificate store (Java's own cacerts lacks the roots of a
-    TLS-inspecting proxy that Windows trusts). Uses the OS store; certificate checks stay on."""
-    env = dict(os.environ)
-    if os.name == "nt" and "trustStoreType" not in env.get("MAVEN_OPTS", ""):
-        env["MAVEN_OPTS"] = (env.get("MAVEN_OPTS", "") + " -Djavax.net.ssl.trustStoreType=Windows-ROOT").strip()
-    return env
-
-
 def read(path):
     with open(path, encoding="utf-8") as f:
         return f.read()
@@ -158,8 +149,11 @@ class ScaffoldTests(unittest.TestCase):
                       "%s/apache-maven-%s-bin.zip" % (d["maven"], d["maven"]), props)
         self.assertIn("distributionSha256Sum=" + d["maven_sha256"], props)
         tmpl = os.path.join(TEMPLATE, "common", "mvnw")
-        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.out, "mvnw")).st_mode),
-                         stat.S_IMODE(os.stat(tmpl).st_mode))
+        mode = stat.S_IMODE(os.stat(os.path.join(self.out, "mvnw")).st_mode)
+        if os.name == "nt":  # Windows has no executable bit: the mode must simply match the template's
+            self.assertEqual(mode, stat.S_IMODE(os.stat(tmpl).st_mode))
+        else:
+            self.assertEqual(mode, 0o755)
         with open(os.path.join(self.out, "mvnw"), "rb") as f:
             self.assertNotIn(b"\r", f.read(), "mvnw must keep LF line endings")
         git = shutil.which("git")
@@ -174,29 +168,60 @@ class ScaffoldTests(unittest.TestCase):
         self.assertTrue(r.stdout.startswith("100755 "), "template mvnw must be 100755 in git: %r" % r.stdout)
 
 
+def maven_gate(test):
+    """Skip (with the reason) when Maven cannot run here, unless AF_REQUIRE_MAVEN=1 makes that a failure."""
+    require = os.environ.get("AF_REQUIRE_MAVEN") == "1"
+    if os.environ.get("AF_SKIP_MAVEN") == "1" and not require:
+        test.skipTest("AF_SKIP_MAVEN=1")
+    if shutil.which("java") is None:
+        if require:
+            test.fail("AF_REQUIRE_MAVEN=1 but java is not on PATH")
+        test.skipTest("java is not on PATH; Maven test skipped")
+    return require
+
+
+def run_maven(project, *args, timeout=1800):
+    return subprocess.run(afcore.maven_cmd(project) + list(args), cwd=project, env=afcore.maven_env(),
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+                          timeout=timeout)
+
+
+SUITES = ("core.ResultTest", "core.RetryTest", "config.AppConfigTest", "core.LocatorsFixtureTest")
+
+
 class MavenTests(unittest.TestCase):
     def test_mvn_test_passes_on_scaffold(self):
-        require = os.environ.get("AF_REQUIRE_MAVEN") == "1"
-        if os.environ.get("AF_SKIP_MAVEN") == "1" and not require:
-            self.skipTest("AF_SKIP_MAVEN=1")
-        if shutil.which("java") is None:
-            if require:
-                self.fail("AF_REQUIRE_MAVEN=1 but java is not on PATH")
-            self.skipTest("java is not on PATH; Maven test skipped")
+        require = maven_gate(self)
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-            out = os.path.join(tmp, "demo-bot")
+            out = os.path.join(tmp, "[x] ws", "demo-bot")  # brackets and a space, like the owner's workspace
             scaffold_java.scaffold(out, "com.acme", "demo-bot", "com.acme.demo")
-            r = subprocess.run(afcore.maven_cmd(out) + ["-q", "-B", "test"], cwd=out, env=maven_env(),
-                               stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
-                               timeout=1800)
+            r = run_maven(out, "-q", "-B", "test")
             self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-4000:])
             reports = os.path.join(out, "target", "surefire-reports")
-            for cls in ("ResultTest", "RetryTest", "LocatorsFixtureTest"):
-                path = os.path.join(reports, "TEST-com.acme.demo.core.%s.xml" % cls)
-                self.assertTrue(os.path.isfile(path), cls)
+            for name in SUITES:
+                path = os.path.join(reports, "TEST-com.acme.demo.%s.xml" % name)
+                self.assertTrue(os.path.isfile(path), name)
                 suite = ET.parse(path).getroot()
-                self.assertGreater(int(suite.get("tests")), 0, cls)
-                self.assertEqual((suite.get("failures"), suite.get("errors")), ("0", "0"), cls)
+                self.assertGreater(int(suite.get("tests")), 0, name)
+                self.assertEqual((suite.get("failures"), suite.get("errors")), ("0", "0"), name)
+                skipped = [(c.get("name"), s.get("message") or "")
+                           for c in suite.iter("testcase") for s in c.findall("skipped")]
+                for case, reason in skipped:
+                    print("SKIPPED %s.%s: %s" % (name, case, reason), file=sys.stderr)
+                if require and name.endswith("LocatorsFixtureTest"):
+                    self.assertEqual(skipped, [], "AF_REQUIRE_MAVEN=1: Layer B self-tests must run, not skip")
+
+    @unittest.skipUnless(os.name == "nt", "mvnw.cmd is the Windows wrapper")
+    def test_wrapper_cmd_runs_in_bracket_path(self):
+        # Cheap check of the patched mvnw.cmd alone (-LiteralPath): it reads the properties from a [x] path and
+        # starts the pinned Maven. The full build in such a path is test_mvn_test_passes_on_scaffold.
+        maven_gate(self)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            out = os.path.join(tmp, "a[x]b", "demo-bot")
+            scaffold_java.scaffold(out, "com.acme", "demo-bot", "com.acme.demo")
+            r = run_maven(out, "-B", "-v", timeout=900)
+            self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-4000:])
+            self.assertIn("Apache Maven " + defaults()["maven"], r.stdout)
 
 
 if __name__ == "__main__":

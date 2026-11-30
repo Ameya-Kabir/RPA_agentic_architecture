@@ -2,6 +2,7 @@ package __BASE_PACKAGE__.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -16,9 +17,12 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openqa.selenium.InvalidSelectorException;
 import org.openqa.selenium.NoSuchElementException;
+import org.openqa.selenium.SessionNotCreatedException;
 import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.WebElement;
+import org.openqa.selenium.remote.NoSuchDriverException;
 
 /** Template self-tests (tc000_): Locators and Waits against fixtures/template-fixture.html in headless Chrome. */
 class LocatorsFixtureTest {
@@ -37,6 +41,8 @@ class LocatorsFixtureTest {
               "LOC_row": {"frames": [], "strategies": [
                 {"by": "xpath", "value": "//table[@id='rows']//td[text()='${row_name}']"}]},
               "LOC_row_text": {"frames": [], "strategies": [{"by": "text", "value": "${row_name}"}]},
+              "LOC_input_css": {"frames": [], "strategies": [{"by": "css", "value": "input[name='${field}']"}]},
+              "LOC_bad": {"frames": [], "strategies": [{"by": "xpath", "value": "//td[${predicate}]"}]},
               "LOC_cells": {"frames": [], "strategies": [
                 {"by": "css", "value": "#nothing td"},
                 {"by": "css", "value": "#rows td"}]}
@@ -52,7 +58,8 @@ class LocatorsFixtureTest {
                 .withStrategyWait(Duration.ofMillis(500));
         try {
             driver = DriverFactory.chrome(true, null);
-        } catch (RuntimeException e) {
+        } catch (SessionNotCreatedException | NoSuchDriverException e) {
+            // no usable Chrome or chromedriver here: Layer B is skipped, never passed; any other error fails
             Assumptions.abort("headless Chrome could not start: " + e.getClass().getSimpleName());
         }
     }
@@ -113,7 +120,7 @@ class LocatorsFixtureTest {
     @Test
     void tc000_findAllUsesFirstStrategyWithMatches() {
         List<WebElement> cells = locators.findAll(driver, "LOC_cells");
-        assertEquals(List.of("Alpha", "Beta"), cells.stream().map(WebElement::getText).toList());
+        assertEquals(List.of("Alpha", "Beta", "O'Brien"), cells.stream().map(WebElement::getText).toList());
     }
 
     @Test
@@ -122,5 +129,25 @@ class LocatorsFixtureTest {
         assertEquals("user", Waits.visible(driver, locators, "LOC_user", t).getDomAttribute("id"));
         assertEquals("Deep", Waits.clickable(driver, locators, "LOC_deep", t).getText());
         Waits.absent(driver, locators, "LOC_gone_plain", t);
+    }
+
+    @Test
+    void tc000_quotesInParameterValues() {
+        assertEquals("O'Brien", locators.find(driver, "LOC_row", Map.of("row_name", "O'Brien")).getText());
+        assertEquals("O'Brien", locators.find(driver, "LOC_row_text", Map.of("row_name", "O'Brien")).getText());
+        assertEquals("user",
+                locators.find(driver, "LOC_input_css", Map.of("field", "user_name")).getDomAttribute("id"));
+        assertEquals("quoted",
+                locators.find(driver, "LOC_input_css", Map.of("field", "it's \"here\"")).getDomAttribute("id"));
+    }
+
+    @Test
+    void tc000_invalidSelectorHidesValue() {
+        InvalidSelectorException e = assertThrows(InvalidSelectorException.class,
+                () -> locators.find(driver, "LOC_bad", Map.of("predicate", "text()='sample_secret' and (")));
+        String msg = e.getMessage();
+        assertTrue(msg.contains("LOC_bad") && msg.contains("strategy 1"), msg);
+        assertFalse(msg.contains("sample_secret"), "the substituted value must not appear: " + msg);
+        assertNull(e.getCause());
     }
 }

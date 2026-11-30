@@ -333,6 +333,17 @@ class AfcoreTests(unittest.TestCase):
                 afcore.maven_cmd(d, windows=True)
             self.assertIn("mvnw.cmd", str(cm.exception))
 
+    def test_maven_env_trust_store(self):
+        trust = "-Djavax.net.ssl.trustStoreType=Windows-ROOT"
+        base = {"PATH": "x"}
+        self.assertEqual(afcore.maven_env(base, windows=False), {"PATH": "x"})
+        self.assertEqual(afcore.maven_env(base, windows=True), {"PATH": "x", "MAVEN_OPTS": trust})
+        self.assertEqual(base, {"PATH": "x"})  # input not changed
+        self.assertEqual(afcore.maven_env({"MAVEN_OPTS": "-Xmx1g"}, windows=True)["MAVEN_OPTS"], "-Xmx1g " + trust)
+        own = {"MAVEN_OPTS": "-Djavax.net.ssl.trustStoreType=PKCS12"}
+        self.assertEqual(afcore.maven_env(own, windows=True), own)
+        self.assertEqual(afcore.maven_env(windows=False), dict(os.environ))
+
 
 if __name__ == "__main__":
     unittest.main()

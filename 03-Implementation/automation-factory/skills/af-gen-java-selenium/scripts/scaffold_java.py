@@ -16,7 +16,7 @@ replaces the common file at the same path). Tokens:
                                                    __V_MAVEN__, __V_MAVEN_SHA256__, ...
 
 An unknown __V_ key or any token left over is an error. Apart from tokens the bytes are copied unchanged, and file
-modes are kept (mvnw stays executable). Everything is built in memory first, so a refused run writes nothing. `out`
+modes are kept; mvnw is set to 0755. Everything is built in memory first, so a refused run writes nothing. `out`
 must be absent or an empty folder. Exit 0 ok (created paths printed), 1 error.
 """
 import argparse
@@ -148,6 +148,8 @@ def scaffold(out_dir, group_id, artifact_id, base_package, flavor="selenium"):
         with open(dst, "wb") as f:
             f.write(data)
         shutil.copymode(src, dst)
+        if target == "mvnw":
+            os.chmod(dst, 0o755)  # executable even when the template checkout lost the bit
     return sorted(t for t, _, _ in planned)
 
 
