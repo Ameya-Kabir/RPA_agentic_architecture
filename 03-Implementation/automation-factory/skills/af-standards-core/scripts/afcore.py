@@ -99,6 +99,17 @@ def walk_files(root, exts, skip_dirs=("target", ".git", "raw")):
     return out
 
 
+def maven_cmd(project_dir, windows=None):
+    """[<project_dir>/mvnw.cmd] on Windows, else [<project_dir>/mvnw]: Maven always runs through the project's
+    wrapper (no global mvn). `windows` defaults to os.name == "nt". FileNotFoundError when the wrapper is missing."""
+    if windows is None:
+        windows = os.name == "nt"
+    path = os.path.join(os.path.abspath(project_dir), "mvnw.cmd" if windows else "mvnw")
+    if not os.path.isfile(path):
+        raise FileNotFoundError("Maven wrapper not found: %s" % path)
+    return [path]
+
+
 def classify_text(tag, text):
     """'keep' only for label-like tags (not <a>), <= 40 chars, no digit, no '@'; else 'replace'."""
     t = (text or "").strip()

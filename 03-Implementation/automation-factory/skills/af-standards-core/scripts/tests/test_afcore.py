@@ -317,6 +317,22 @@ class AfcoreTests(unittest.TestCase):
     def test_param_re(self):
         self.assertEqual(afcore.PARAM_RE.findall("a ${x_1.user} ${y}"), ["x_1", "y"])
 
+    def test_maven_cmd_uses_wrapper(self):
+        with tempfile.TemporaryDirectory() as d:
+            for windows in (True, False):
+                with self.assertRaises(FileNotFoundError):
+                    afcore.maven_cmd(d, windows=windows)
+            for name in ("mvnw.cmd", "mvnw"):
+                open(os.path.join(d, name), "w").close()
+            self.assertEqual(afcore.maven_cmd(d, windows=True), [os.path.join(os.path.abspath(d), "mvnw.cmd")])
+            self.assertEqual(afcore.maven_cmd(d, windows=False), [os.path.join(os.path.abspath(d), "mvnw")])
+            native = "mvnw.cmd" if os.name == "nt" else "mvnw"
+            self.assertEqual(afcore.maven_cmd(d), [os.path.join(os.path.abspath(d), native)])
+            os.remove(os.path.join(d, "mvnw.cmd"))
+            with self.assertRaises(FileNotFoundError) as cm:
+                afcore.maven_cmd(d, windows=True)
+            self.assertIn("mvnw.cmd", str(cm.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

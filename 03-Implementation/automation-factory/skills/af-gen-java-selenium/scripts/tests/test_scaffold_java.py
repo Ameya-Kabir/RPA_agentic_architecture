@@ -1,0 +1,203 @@
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPTS = os.path.abspath(os.path.join(HERE, ".."))
+SKILL = os.path.abspath(os.path.join(SCRIPTS, ".."))
+sys.path.insert(0, SCRIPTS)
+sys.path.insert(0, os.path.join(SKILL, "..", "af-standards-core", "scripts"))
+import afcore  # noqa: E402
+import scaffold_java  # noqa: E402
+
+SCRIPT = os.path.join(SCRIPTS, "scaffold_java.py")
+TEMPLATE = os.path.join(SKILL, "assets", "maven-template")
+DEFAULTS = os.path.join(SKILL, "references", "java-defaults.json")
+POM_NS = {"m": "http://maven.apache.org/POM/4.0.0"}
+TOKENS = ("__GROUP_ID__", "__ARTIFACT_ID__", "__BASE_PACKAGE__", "__base__", "__V_", "AF:DEPENDENCIES")
+
+
+def defaults():
+    with open(DEFAULTS, encoding="utf-8-sig") as f:
+        return json.load(f)
+
+
+def walk(root):
+    out = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        for fn in sorted(filenames):
+            out.append(os.path.relpath(os.path.join(dirpath, fn), root).replace(os.sep, "/"))
+    return sorted(out)
+
+
+def maven_env():
+    """os.environ; on Windows Java also trusts the OS certificate store (Java's own cacerts lacks the roots of a
+    TLS-inspecting proxy that Windows trusts). Uses the OS store; certificate checks stay on."""
+    env = dict(os.environ)
+    if os.name == "nt" and "trustStoreType" not in env.get("MAVEN_OPTS", ""):
+        env["MAVEN_OPTS"] = (env.get("MAVEN_OPTS", "") + " -Djavax.net.ssl.trustStoreType=Windows-ROOT").strip()
+    return env
+
+
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+class ScaffoldTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.tmp.cleanup)
+        self.out = os.path.join(self.tmp.name, "demo-bot")
+
+    def make(self, **kw):
+        return scaffold_java.scaffold(self.out, "com.acme", "demo-bot", "com.acme.demo", **kw)
+
+    def test_tokens_replaced(self):
+        files = self.make()
+        self.assertEqual(sorted(files), walk(self.out))
+        base = os.path.join(self.out, "src", "main", "java", "com", "acme", "demo")
+        self.assertTrue(os.path.isdir(base))
+        for rel in ("App.java", "config/AppConfig.java", "core/Result.java", "core/Retry.java",
+                    "core/LocatorSpec.java", "core/Locators.java", "core/Waits.java", "core/DriverFactory.java"):
+            self.assertTrue(os.path.isfile(os.path.join(base, rel)), rel)
+        test_base = os.path.join(self.out, "src", "test", "java", "com", "acme", "demo", "core")
+        for rel in ("ResultTest.java", "RetryTest.java", "LocatorsFixtureTest.java"):
+            self.assertTrue(os.path.isfile(os.path.join(test_base, rel)), rel)
+        self.assertTrue(read(os.path.join(base, "core", "Locators.java")).startswith("package com.acme.demo.core;"))
+        for rel in files:
+            self.assertNotIn("__base__", rel)
+            text = read(os.path.join(self.out, rel))
+            for tok in TOKENS:
+                self.assertNotIn(tok, text, "%s in %s" % (tok, rel))
+        for junk in ("pom-dependencies.xml", "target"):
+            self.assertFalse(os.path.exists(os.path.join(self.out, junk)), junk)
+
+    def test_dependencies_merged(self):
+        self.make()
+        d = defaults()
+        pom_text = read(os.path.join(self.out, "pom.xml"))
+        pom = ET.fromstring(pom_text)
+        self.assertEqual(pom.find("m:groupId", POM_NS).text, "com.acme")
+        self.assertEqual(pom.find("m:artifactId", POM_NS).text, "demo-bot")
+        self.assertEqual(pom.find("m:properties/m:maven.compiler.release", POM_NS).text, str(d["java_release"]))
+        deps = {e.find("m:artifactId", POM_NS).text: e.find("m:version", POM_NS)
+                for e in pom.findall("m:dependencies/m:dependency", POM_NS)}
+        for art in ("selenium-chrome-driver", "selenium-support"):
+            self.assertEqual(deps[art].text, d["selenium"], art)
+        self.assertEqual(deps["jackson-databind"].text, d["jackson"])
+        self.assertEqual(deps["logback-classic"].text, d["logback"])
+        self.assertIn("junit-jupiter", deps)
+        bom = pom.find("m:dependencyManagement/m:dependencies/m:dependency", POM_NS)
+        self.assertEqual((bom.find("m:artifactId", POM_NS).text, bom.find("m:version", POM_NS).text),
+                         ("junit-bom", d["junit"]))
+        plugins = {e.find("m:artifactId", POM_NS).text: e.find("m:version", POM_NS).text
+                   for e in pom.findall("m:build/m:plugins/m:plugin", POM_NS)}
+        self.assertEqual(plugins["maven-shade-plugin"], d["shade_plugin"])
+        self.assertEqual(plugins["maven-surefire-plugin"], d["surefire_plugin"])
+        self.assertIn("<mainClass>com.acme.demo.App</mainClass>", pom_text)
+
+    def test_refuses_non_empty(self):
+        os.makedirs(self.out)
+        with open(os.path.join(self.out, "keep.txt"), "w") as f:
+            f.write("x")
+        with self.assertRaises(ValueError) as cm:
+            self.make()
+        self.assertIn("not empty", str(cm.exception))
+        self.assertEqual(os.listdir(self.out), ["keep.txt"])
+        r = subprocess.run([sys.executable, "-I", "-B", SCRIPT, self.out, "--group", "com.acme",
+                            "--artifact", "demo-bot", "--package", "com.acme.demo"],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("not empty", r.stderr)
+        # an existing empty folder is fine
+        empty = os.path.join(self.tmp.name, "empty")
+        os.makedirs(empty)
+        self.assertTrue(scaffold_java.scaffold(empty, "com.acme", "demo-bot", "com.acme.demo"))
+
+    def test_bad_arguments_refused(self):
+        for kw in ({"group_id": "com acme"}, {"artifact_id": "Demo Bot"}, {"base_package": "com.acme.Demo-x"},
+                   {"base_package": "com..acme"}, {"flavor": "cobol"}):
+            args = {"out_dir": self.out, "group_id": "com.acme", "artifact_id": "demo-bot",
+                    "base_package": "com.acme.demo"}
+            args.update(kw)
+            with self.assertRaises(ValueError, msg=repr(kw)):
+                scaffold_java.scaffold(**args)
+            self.assertFalse(os.path.exists(self.out), repr(kw))
+
+    def test_cli_scaffolds(self):
+        r = subprocess.run([sys.executable, "-I", "-B", SCRIPT, self.out, "--group", "com.acme",
+                            "--artifact", "demo-bot", "--package", "com.acme.demo"],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(os.path.isfile(os.path.join(self.out, "pom.xml")))
+        self.assertIn("pom.xml", r.stdout)
+
+    def test_playwright_flavor_requires_defaults_file(self):
+        with self.assertRaises(ValueError) as cm:
+            self.make(flavor="playwright")
+        self.assertIn("playwright-defaults.json", str(cm.exception))
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_wrapper_files_present_and_executable_bit_kept(self):
+        self.make()
+        for rel in ("mvnw", "mvnw.cmd", ".mvn/wrapper/maven-wrapper.properties"):
+            self.assertTrue(os.path.isfile(os.path.join(self.out, rel)), rel)
+        props = read(os.path.join(self.out, ".mvn", "wrapper", "maven-wrapper.properties"))
+        d = defaults()
+        self.assertTrue(d["maven"].startswith("3.9."), d["maven"])
+        self.assertIn("distributionType=only-script", props)
+        self.assertIn("distributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/"
+                      "%s/apache-maven-%s-bin.zip" % (d["maven"], d["maven"]), props)
+        self.assertIn("distributionSha256Sum=" + d["maven_sha256"], props)
+        tmpl = os.path.join(TEMPLATE, "common", "mvnw")
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.out, "mvnw")).st_mode),
+                         stat.S_IMODE(os.stat(tmpl).st_mode))
+        with open(os.path.join(self.out, "mvnw"), "rb") as f:
+            self.assertNotIn(b"\r", f.read(), "mvnw must keep LF line endings")
+        git = shutil.which("git")
+        if git is None:
+            return
+        top = subprocess.run([git, "-C", SKILL, "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+                             timeout=60)
+        if top.returncode != 0:
+            return
+        r = subprocess.run([git, "-C", os.path.dirname(tmpl), "ls-files", "-s", "--", "mvnw"],
+                           capture_output=True, text=True, timeout=60)
+        self.assertTrue(r.stdout.startswith("100755 "), "template mvnw must be 100755 in git: %r" % r.stdout)
+
+
+class MavenTests(unittest.TestCase):
+    def test_mvn_test_passes_on_scaffold(self):
+        require = os.environ.get("AF_REQUIRE_MAVEN") == "1"
+        if os.environ.get("AF_SKIP_MAVEN") == "1" and not require:
+            self.skipTest("AF_SKIP_MAVEN=1")
+        if shutil.which("java") is None:
+            if require:
+                self.fail("AF_REQUIRE_MAVEN=1 but java is not on PATH")
+            self.skipTest("java is not on PATH; Maven test skipped")
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            out = os.path.join(tmp, "demo-bot")
+            scaffold_java.scaffold(out, "com.acme", "demo-bot", "com.acme.demo")
+            r = subprocess.run(afcore.maven_cmd(out) + ["-q", "-B", "test"], cwd=out, env=maven_env(),
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+                               timeout=1800)
+            self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-4000:])
+            reports = os.path.join(out, "target", "surefire-reports")
+            for cls in ("ResultTest", "RetryTest", "LocatorsFixtureTest"):
+                path = os.path.join(reports, "TEST-com.acme.demo.core.%s.xml" % cls)
+                self.assertTrue(os.path.isfile(path), cls)
+                suite = ET.parse(path).getroot()
+                self.assertGreater(int(suite.get("tests")), 0, cls)
+                self.assertEqual((suite.get("failures"), suite.get("errors")), ("0", "0"), cls)
+
+
+if __name__ == "__main__":
+    unittest.main()
