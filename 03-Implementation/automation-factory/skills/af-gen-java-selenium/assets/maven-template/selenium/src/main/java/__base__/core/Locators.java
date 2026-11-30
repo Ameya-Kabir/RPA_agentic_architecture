@@ -33,14 +33,17 @@ import org.slf4j.LoggerFactory;
  * The locators of locators.json. A lookup starts at the top document, switches into each frame in order, then
  * tries the strategies in order, each with a short wait. The driver is left in the element's frame.
  *
- * <p>Parameters: a quoted placeholder ('${x}' or "${x}") in an xpath becomes an XPath string literal of the value
- * and in a css selector a CSS string, so quotes in a value are safe; a bare ${x} is replaced as it is. Logs and
- * exception messages name the locator id and strategy index only, never a substituted value.
+ * <p>Parameters follow the step-document contract (afcore.PARAM_RE): a placeholder is ${name} or ${name.field},
+ * name [a-z][a-z0-9_]*, field [a-z0-9_]+, and its key in the params map is the whole text between the braces
+ * ("order_ref", "portal_credentials.username"). Any other ${...} is literal text. A quoted placeholder ('${x}' or
+ * "${x}") in an xpath becomes an XPath string literal of the value and in a css selector a CSS string, so quotes in
+ * a value are safe; a bare ${x} is replaced as it is. Logs and exception messages name the locator id and strategy
+ * index only, never a substituted value.
  */
 public final class Locators {
 
     private static final Logger LOG = LoggerFactory.getLogger(Locators.class);
-    private static final String NAME = "[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z0-9_]+)?";
+    private static final String NAME = "[a-z][a-z0-9_]*(?:\\.[a-z0-9_]+)?";
     private static final Pattern PARAM = Pattern.compile("(['\"])\\$\\{(" + NAME + ")}\\1|\\$\\{(" + NAME + ")}");
     private static final Set<String> ELEMENT_BY = Set.of("id", "name", "css", "xpath", "text");
     private static final Duration DEFAULT_STRATEGY_WAIT = Duration.ofSeconds(2);
@@ -136,12 +139,20 @@ public final class Locators {
 
     /** Every element of the first strategy that finds any; empty when none does. */
     public List<WebElement> findAll(WebDriver d, String id) {
-        return locate(d, spec(id), Map.of(), strategyWait, false);
+        return findAll(d, id, Map.of());
     }
 
-    /** One attempt without waiting (for Waits): the element, or null when the frame path or element is missing. */
-    WebElement probe(WebDriver d, String id) {
-        List<WebElement> found = locate(d, spec(id), Map.of(), Duration.ZERO, true);
+    /** Every element of the first strategy that finds any, placeholders filled from {@code params}. */
+    public List<WebElement> findAll(WebDriver d, String id, Map<String, String> params) {
+        return locate(d, spec(id), params, strategyWait, false);
+    }
+
+    /**
+     * One attempt without waiting (for Waits): the element, or null when the frame path or element is missing.
+     * A missing parameter throws IllegalArgumentException; it is never reported as "not found".
+     */
+    WebElement probe(WebDriver d, String id, Map<String, String> params) {
+        List<WebElement> found = locate(d, spec(id), params, Duration.ZERO, true);
         return found.isEmpty() ? null : found.get(0);
     }
 
@@ -227,7 +238,8 @@ public final class Locators {
         }
     }
 
-    private static String substitute(String id, String kind, String template, Map<String, String> params) {
+    /** {@code template} with every placeholder replaced (package-private for the template self-tests). */
+    static String substitute(String id, String kind, String template, Map<String, String> params) {
         Matcher m = PARAM.matcher(template);
         StringBuilder out = new StringBuilder();
         while (m.find()) {

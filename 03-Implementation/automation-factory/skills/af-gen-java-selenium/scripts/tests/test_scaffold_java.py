@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -60,7 +61,7 @@ class ScaffoldTests(unittest.TestCase):
                     "core/LocatorSpec.java", "core/Locators.java", "core/Waits.java", "core/DriverFactory.java"):
             self.assertTrue(os.path.isfile(os.path.join(base, rel)), rel)
         test_base = os.path.join(self.out, "src", "test", "java", "com", "acme", "demo", "core")
-        for rel in ("ResultTest.java", "RetryTest.java", "LocatorsFixtureTest.java"):
+        for rel in ("ResultTest.java", "RetryTest.java", "LocatorsFixtureTest.java", "LocatorsParamTest.java"):
             self.assertTrue(os.path.isfile(os.path.join(test_base, rel)), rel)
         self.assertTrue(read(os.path.join(base, "core", "Locators.java")).startswith("package com.acme.demo.core;"))
         for rel in files:
@@ -168,6 +169,26 @@ class ScaffoldTests(unittest.TestCase):
         self.assertTrue(r.stdout.startswith("100755 "), "template mvnw must be 100755 in git: %r" % r.stdout)
 
 
+class ParamContractTests(unittest.TestCase):
+    """Locators.java and afcore.PARAM_RE must agree on what ${...} is a placeholder (step doc is authoritative)."""
+
+    SAMPLES = ("${order_ref}", "${a1}", "${portal_credentials.username}", "${x.y_2}", "${Order_ref}", "${order-ref}",
+               "${a.b.c}", "${1st}", "${}", "${ order_ref}", "${a.}", "${a.B}", "${_a}")
+
+    def java_name_re(self):
+        src = read(os.path.join(TEMPLATE, "selenium", "src", "main", "java", "__base__", "core", "Locators.java"))
+        m = re.search(r'String NAME = "((?:[^"\\]|\\.)*)";', src)
+        self.assertIsNotNone(m, "Locators.NAME not found")
+        return re.compile(r"\$\{(" + m.group(1).replace("\\\\", "\\") + r")\}")
+
+    def test_locator_param_names_match_afcore(self):
+        java = self.java_name_re()
+        for s in self.SAMPLES:
+            self.assertEqual(bool(java.fullmatch(s)), bool(afcore.PARAM_RE.fullmatch(s)), s)
+        self.assertTrue(java.fullmatch("${portal_credentials.username}"))
+        self.assertFalse(java.fullmatch("${Order_ref}"))
+
+
 def maven_gate(test):
     """Skip (with the reason) when Maven cannot run here, unless AF_REQUIRE_MAVEN=1 makes that a failure."""
     require = os.environ.get("AF_REQUIRE_MAVEN") == "1"
@@ -186,7 +207,8 @@ def run_maven(project, *args, timeout=1800):
                           timeout=timeout)
 
 
-SUITES = ("core.ResultTest", "core.RetryTest", "config.AppConfigTest", "core.LocatorsFixtureTest")
+SUITES = ("core.ResultTest", "core.RetryTest", "config.AppConfigTest", "core.LocatorsFixtureTest",
+          "core.LocatorsParamTest")
 
 
 class MavenTests(unittest.TestCase):

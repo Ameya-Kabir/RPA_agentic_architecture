@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.openqa.selenium.InvalidSelectorException;
 import org.openqa.selenium.NoSuchElementException;
 import org.openqa.selenium.SessionNotCreatedException;
+import org.openqa.selenium.TimeoutException;
 import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.WebElement;
 import org.openqa.selenium.remote.NoSuchDriverException;
@@ -45,7 +46,8 @@ class LocatorsFixtureTest {
               "LOC_bad": {"frames": [], "strategies": [{"by": "xpath", "value": "//td[${predicate}]"}]},
               "LOC_cells": {"frames": [], "strategies": [
                 {"by": "css", "value": "#nothing td"},
-                {"by": "css", "value": "#rows td"}]}
+                {"by": "css", "value": "#rows td"}]},
+              "LOC_hidden": {"frames": [], "strategies": [{"by": "id", "value": "hidden_note"}]}
             }
             """;
 
@@ -129,6 +131,44 @@ class LocatorsFixtureTest {
         assertEquals("user", Waits.visible(driver, locators, "LOC_user", t).getDomAttribute("id"));
         assertEquals("Deep", Waits.clickable(driver, locators, "LOC_deep", t).getText());
         Waits.absent(driver, locators, "LOC_gone_plain", t);
+    }
+
+    @Test
+    void tc000_waitsOnParameterizedLocators() {
+        Duration t = Duration.ofSeconds(2);
+        Map<String, String> beta = Map.of("row_name", "Beta");
+        assertEquals("Beta", Waits.visible(driver, locators, "LOC_row", beta, t).getText());
+        assertEquals("Beta", Waits.present(driver, locators, "LOC_row", beta, t).getText());
+        assertEquals("Beta", Waits.hasText(driver, locators, "LOC_row", beta, "Beta", t).getText());
+        assertEquals("user", Waits.clickable(driver, locators, "LOC_input_css", Map.of("field", "user_name"), t)
+                .getDomAttribute("id"));
+        Waits.absent(driver, locators, "LOC_row", Map.of("row_name", "Nobody"), t);
+        assertEquals(List.of("Alpha"), locators.findAll(driver, "LOC_row", Map.of("row_name", "Alpha")).stream()
+                .map(WebElement::getText).toList());
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> Waits.visible(driver, locators, "LOC_row", Map.of(), t));
+        assertTrue(e.getMessage().contains("row_name"), e.getMessage());
+    }
+
+    @Test
+    void tc000_presentSeesHiddenElements() {
+        Duration t = Duration.ofSeconds(2);
+        assertEquals("hidden_note", Waits.present(driver, locators, "LOC_hidden", t).getDomAttribute("id"));
+        Waits.absent(driver, locators, "LOC_hidden", t);
+        assertThrows(TimeoutException.class, () -> Waits.visible(driver, locators, "LOC_hidden", Duration.ofMillis(600)));
+    }
+
+    @Test
+    void tc000_waitTimeoutsHideValues() {
+        Duration t = Duration.ofMillis(600);
+        TimeoutException missing = assertThrows(TimeoutException.class,
+                () -> Waits.visible(driver, locators, "LOC_row", Map.of("row_name", "sample_missing"), t));
+        assertTrue(missing.getMessage().contains("LOC_row"), missing.getMessage());
+        assertFalse(missing.getMessage().contains("sample_missing"), missing.getMessage());
+        TimeoutException text = assertThrows(TimeoutException.class,
+                () -> Waits.hasText(driver, locators, "LOC_row", Map.of("row_name", "Beta"), "sample_other", t));
+        assertTrue(text.getMessage().contains("LOC_row"), text.getMessage());
+        assertFalse(text.getMessage().contains("sample_other"), text.getMessage());
     }
 
     @Test
