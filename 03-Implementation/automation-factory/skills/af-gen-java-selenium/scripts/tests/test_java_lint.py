@@ -412,7 +412,28 @@ def ref(name):
         return f.read()
 
 
+def skill_md():
+    """SKILL.md of this skill ('' before it is written)."""
+    path = os.path.join(SKILL, "SKILL.md")
+    if not os.path.isfile(path):
+        return ""
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
 class DocsTests(unittest.TestCase):
+    @unittest.skipUnless(skill_md(), "SKILL.md not written yet")
+    def test_skill_md_is_lean_and_routes(self):
+        text = skill_md()
+        self.assertLessEqual(len(text.splitlines()), 250)
+        self.assertTrue(text.startswith("---\nname: af-gen-java-selenium\n"), "frontmatter name")
+        for needle in ("references/java-selenium-standards.md", "references/generation-method.md",
+                       "scaffold_java.py", "emit_locators.py", "java_lint.py", "trace_check.py", "leak_check.py",
+                       "af-standards-core", "AppConfig.secret", "04-Testing/iteration-<n>/"):
+            self.assertIn(needle, text)
+        for verb in ("advance", "approve", "target", "iterate"):  # phase discipline is stated
+            self.assertIn("`%s`" % verb, text)
+
     def test_standards_state_the_rules(self):
         text = ref("java-selenium-standards.md")
         for needle in ("| 300 | 450 |", "| 400 | 600 |", "1.5×", "core/Retry.java", "AppConfig.secret",
@@ -440,7 +461,7 @@ class DocsTests(unittest.TestCase):
         for design in scenario_design_dirs():
             terms |= scenario_terms(design)
         terms -= SPEC_EXAMPLE_NAMES
-        text = ref("java-selenium-standards.md") + ref("generation-method.md")
+        text = ref("java-selenium-standards.md") + ref("generation-method.md") + skill_md()
         # whole tokens: a scenario value inside a longer identifier (enterPassword) is not that value
         hits = [t for t in terms if len(t) >= 4
                 and re.search(r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])" % re.escape(t), text)]
