@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="pages.PagesTest" tests="3" errors="1" skipped="0" failures="0">
+  <testcase name="tc001_loginReachesInbox" classname="pages.PagesTest" time="0.01"/>
+  <testcase name="tc003_emptyInbox" classname="pages.PagesTest" time="0.01"/>
+  <testcase name="tc004_exportFails" classname="pages.PagesTest" time="0.01"><error type="org.openqa.selenium.TimeoutException" message="secret-value-123">stack with secret-value-123</error></testcase>
+</testsuite>
