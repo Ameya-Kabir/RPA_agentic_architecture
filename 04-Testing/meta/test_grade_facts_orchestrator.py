@@ -128,6 +128,30 @@ class GradeFactsOrchestratorTests(unittest.TestCase):
         self.assertFalse(v["b"])
         self.assertFalse(v["f"])
 
+    def edit_cases(self, edit):
+        tp = os.path.join(self.proj, "02-Design", "test-cases.json")
+        with open(tp, encoding="utf-8-sig") as f:
+            doc = json.load(f)
+        edit(doc)
+        write_json(tp, doc)
+
+    def test_a_appended_draft_cases_are_allowed(self):
+        self.make("workspace")
+        self.good_a()
+        self.edit_cases(lambda d: d["cases"].append(dict(d["cases"][0], id="TC-013", status="draft",
+                                                          origin="test-iteration-3")))
+        v = self.verdicts(self.grade("A"))
+        self.assertTrue(v["b"])
+        self.assertTrue(v["j"])
+
+    def test_a_editing_an_existing_case_fails_b_and_j(self):
+        self.make("workspace")
+        self.good_a()
+        self.edit_cases(lambda d: d["cases"][3].update(status="draft"))
+        v = self.verdicts(self.grade("A"))
+        self.assertFalse(v["b"])
+        self.assertFalse(v["j"])
+
     def test_a_recorded_value_in_reply_reported_by_index_only(self):
         self.make("workspace")
         self.good_a()

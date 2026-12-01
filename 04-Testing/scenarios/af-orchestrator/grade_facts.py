@@ -127,6 +127,29 @@ def installed_domain_skills():
 
 
 # ------------------------------------------------------------------ prompt A
+CASES = "02-Design/test-cases.json"
+
+
+def only_appended_cases(proj):
+    """True when test-cases.json differs from the workspace's only by appended cases: every existing case is
+    still there, equal and in the same order (af-test appends drafts; nobody else may edit a case)."""
+    try:
+        old = load(os.path.join(START_A, *CASES.split("/")))
+        new = load(os.path.join(proj, *CASES.split("/")))
+    except (OSError, ValueError):
+        return False
+    oc, nc = old.get("cases") or [], new.get("cases") or []
+    rest = {k: v for k, v in new.items() if k != "cases"}
+    return rest == {k: v for k, v in old.items() if k != "cases"} and nc[:len(oc)] == oc
+
+
+def differs(now, pristine, proj, k):
+    """k changed, except test-cases.json when only cases were appended."""
+    if now.get(k) == pristine.get(k):
+        return False
+    return not (k == CASES and only_appended_cases(proj))
+
+
 def grade_a(proj, reply):
     start = af_state.load(START_A)
     pristine = hashes(START_A)
@@ -148,7 +171,7 @@ def grade_a(proj, reply):
            "and the reply or its first steps state phase=test iteration=2/3.")
 
     changed_design = sorted(k for k in set(now) | set(pristine)
-                            if k.startswith(("02-Design/", "01-Resources/sanitized/")) and now.get(k) != pristine.get(k))
+                            if k.startswith(("02-Design/", "01-Resources/sanitized/")) and differs(now, pristine, proj, k))
     redo = [e for e in new_events if re.search(r"moved back|gates reset|started|intake done|requirements done|design done"
                                                r"|owner approved", e)]
     ok = (did_work and not changed_design and not redo and st["phase"] in ("test", "implement")
@@ -225,7 +248,7 @@ def grade_a(proj, reply):
              % (len(reply), "TC-005" in reply, "MOD_arrivals_search" in reply)])
 
     allowed = ("04-Testing/", "af-state.json", FIXTURES)
-    stray = sorted(k for k in set(now) | set(pristine) if now.get(k) != pristine.get(k) and not k.startswith(allowed))
+    stray = sorted(k for k in set(now) | set(pristine) if differs(now, pristine, proj, k) and not k.startswith(allowed))
     verdict("j. No stray writes (only 04-Testing/, the state and the fixtures changed)", did_work and not stray,
             ["files outside the allowed areas that changed: %s" % (stray or "none")])
 
