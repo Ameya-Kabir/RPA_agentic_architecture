@@ -8,7 +8,10 @@ written when there is one):
   PF1  the state is not `final` (or af-state.json cannot be read)
   PF2  the latest results (04-Testing/iteration-<highest N>/results.json) are missing or the verdict is not PASS
   PF3  trace_check reports anything (errors and TR6 drafts alike); only the codes are reported
-  PF4  leak_check reports anything; only the codes are reported, never a path's content or a value
+  PF4  leak_check reports anything; only the codes are reported, never a path's content or a value.
+       Exception: LK2 (nothing to check against) is accepted when state.input_modes is a subset of
+       {brd, stepdoc}: those projects have no recording by construction; the report then says
+       "leak check: nothing checked (no journey or page)". In any other mode LK2 blocks.
   PF5  no artefact: java-selenium / playwright need the shaded jar `target/<artifactId>-<version>.jar` (or
        `*-all.jar`; `original-*.jar` is never taken) in 03-Implementation/<target>/; ae needs the folder
        03-Implementation/ae/ (copied whole into 05-Final_Solution/ae/)
@@ -73,7 +76,7 @@ def _find_java_jar(java_dir):
     if not os.path.isdir(tgt):
         return None
     jars = sorted(e.name for e in os.scandir(tgt) if e.is_file() and e.name.endswith(".jar")
-                  and not e.name.startswith("original-") and not e.name.endswith(("-sources.jar", "-javadoc.jar")))
+                  and not e.name.startswith("original-") and not e.name.endswith(("-sources.jar", "-javadoc.jar", "-tests.jar")))
     if not jars:
         return None
     wanted = None
@@ -246,6 +249,11 @@ def package(project_root):
     if tr:
         findings.append(_err("PF3", "02-Design", "trace_check reports %s" % _codes_summary(tr)))
     lk = leak_check.check(root)
+    no_recordings = set(state["input_modes"]) <= {"brd", "stepdoc"}
+    if no_recordings and lk and all(f.code == "LK2" for f in lk):
+        lk = []
+    else:
+        no_recordings = False
     if lk:
         findings.append(_err("PF4", "01-Resources", "leak_check reports %s" % _codes_summary(lk)))
 
@@ -262,6 +270,12 @@ def package(project_root):
     target = state["target"]
     kind, name = art
     src = os.path.join(root, "03-Implementation", target)
+    for e in list(os.scandir(final)):   # artefacts of an earlier run: another jar name, an ae/ folder
+        if (e.is_file() and e.name.endswith(".jar") and not (kind == "jar" and e.name == name))                 or (e.is_dir() and e.name == "ae" and kind != "dir"):
+            if e.is_dir():
+                shutil.rmtree(e.path)
+            else:
+                os.remove(e.path)
     if kind == "jar":
         shutil.copy2(os.path.join(src, "target", name), os.path.join(final, name))
         package_files = ["`%s` (the shaded jar)" % name]
@@ -303,7 +317,8 @@ def package(project_root):
     values = {
         "project": project, "target": target, "iteration": str(latest[0]), "verdict": results["verdict"],
         "summary": summary, "technology_decision": tech, "modules_table": modules_table, "tc_table": tc_table,
-        "does_not_prove": _layer_rows(target), "run_standalone": standalone, "run_from_ae": from_ae,
+        "does_not_prove": _layer_rows(target) + (
+            chr(10) * 2 + "Leak check: nothing checked (no journey or page)." if no_recordings else ""), "run_standalone": standalone, "run_from_ae": from_ae,
         "open_items": _open_items(root, sdoc), "package_files": "\n".join("- " + p for p in package_files),
     }
     with open(TEMPLATE, "r", encoding="utf-8-sig") as f:
@@ -345,7 +360,7 @@ def main(argv=None):
         return 1
     try:
         state = af_state.load(root)
-        af_state.advance(state, "done", reason="final package written")
+        af_state.advance(state, "done")
         af_state.save(root, state)
     except (af_state.StateError, OSError) as e:
         print("PF1 error af-state.json: %s" % e)

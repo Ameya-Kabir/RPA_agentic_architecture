@@ -226,5 +226,55 @@ class StateTests(unittest.TestCase):
             self.assertEqual(af_state.main([os.path.join(d, "none"), "show"]), 1)
 
 
+class DomainSkillsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="af-ds-")
+        for n in ("dom-a", "dom-b"):
+            os.makedirs(os.path.join(self.tmp, "skills", n))
+            with open(os.path.join(self.tmp, "skills", n, "SKILL.md"), "w", encoding="utf-8") as f:
+                f.write("---" + chr(10) + "name: %s" % n + chr(10) + "---" + chr(10))
+        os.makedirs(os.path.join(self.tmp, "skills", "no-skill-md"))
+        self.old = os.environ.get("AF_SKILLS_HOME")
+        os.environ["AF_SKILLS_HOME"] = os.path.join(self.tmp, "skills")
+        self.root = os.path.join(self.tmp, "proj")
+        os.makedirs(self.root)
+        af_state.save(self.root, af_state.new_state("P", ["journey"]))
+
+    def tearDown(self):
+        if self.old is None:
+            os.environ.pop("AF_SKILLS_HOME", None)
+        else:
+            os.environ["AF_SKILLS_HOME"] = self.old
+        import shutil
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_installed_lists_folders_with_skill_md_only(self):
+        names = af_state.installed_skills()
+        self.assertIn("dom-a", names)
+        self.assertNotIn("no-skill-md", names)
+        self.assertIn("af-orchestrator", names)   # the plugin's own skills dir
+
+    def test_valid_names_are_set_and_logged(self):
+        self.assertEqual(af_state.main([self.root, "domain-skills", "dom-a, dom-b"]), 0)
+        s = af_state.load(self.root)
+        self.assertEqual(s["kb"]["domain_skills"], ["dom-a", "dom-b"])
+        self.assertIn("domain skills set: dom-a, dom-b", s["history"][-1]["event"])
+
+    def test_unknown_name_rejected_state_unchanged(self):
+        before = af_state.load(self.root)
+        self.assertEqual(af_state.main([self.root, "domain-skills", "dom-a,nope"]), 1)
+        self.assertEqual(af_state.load(self.root), before)
+
+    def test_af_skill_is_not_a_domain_skill(self):
+        self.assertEqual(af_state.main([self.root, "domain-skills", "af-test"]), 1)
+
+    def test_none_clears(self):
+        af_state.main([self.root, "domain-skills", "dom-a"])
+        self.assertEqual(af_state.main([self.root, "domain-skills", "none"]), 0)
+        s = af_state.load(self.root)
+        self.assertEqual(s["kb"]["domain_skills"], [])
+        self.assertIn("none", s["history"][-1]["event"])
+
+
 if __name__ == "__main__":
     unittest.main()

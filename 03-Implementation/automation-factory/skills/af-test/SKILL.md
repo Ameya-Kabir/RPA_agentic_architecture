@@ -108,7 +108,7 @@ owner's run against the real system (UAT first).
 ## Step 7: Decide
 
 Exit rule (`references/test-loop.md` section 7): `advance final` only when the verdict is PASS, no P1/P2 draft is
-waiting, trace_check exit 0 (any finding blocks, TR6 included) and leak_check exit 0. Otherwise `af_state.py iterate`
+waiting, trace_check exit 0 (any finding blocks, TR6 included) and leak_check exit 0 (LK2 alone is accepted when the input modes are only brd/stepdoc: no recordings exist). Otherwise `af_state.py iterate`
 (in `<orch>`; back to `implement`) when the generator has work, or stop and report at `max_iterations` or on a spec
 defect. Never edit `af-state.json`.
 

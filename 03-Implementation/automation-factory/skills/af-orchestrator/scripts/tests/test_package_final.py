@@ -183,6 +183,44 @@ class PackageTests(PackageBase):
             self.assertIn("## " + h, kb)
         self.assertEqual(af_state.load(self.root)["phase"], "final")   # package() never moves the state
 
+    def test_lk2_blocks_in_journey_mode_but_not_for_brd_only(self):
+        shutil.rmtree(os.path.join(self.root, "01-Resources", "raw"))
+        self.assertEqual(codes(package_final.package(self.root)), ["PF4"])   # modes html, brd
+        s = af_state.load(self.root)
+        s["input_modes"] = ["brd"]
+        af_state.save(self.root, s)
+        self.assertEqual(package_final.package(self.root), [])
+        rep = open(self.final("final-report.md"), encoding="utf-8").read()
+        self.assertIn("Leak check: nothing checked (no journey or page)", rep)
+
+    def test_brd_only_still_blocked_by_a_real_leak(self):
+        s = af_state.load(self.root)
+        s["input_modes"] = ["brd", "stepdoc"]
+        af_state.save(self.root, s)
+        with open(os.path.join(self.root, "02-Design", "intake-notes.md"), "a", encoding="utf-8") as f:
+            f.write(chr(10) + "Note: mango-umber-2208" + chr(10))
+        self.assertEqual(codes(package_final.package(self.root)), ["PF4"])
+
+    def test_does_not_prove_drops_the_other_targets_row(self):
+        package_final.package(self.root)
+        rep = open(self.final("final-report.md"), encoding="utf-8").read()
+        self.assertNotIn("| AE |", rep)
+        self.assertNotIn("simulate_flow", rep)
+
+    def test_tests_jar_is_not_the_artefact(self):
+        tgt = os.path.join(self.java, "target")
+        os.remove(os.path.join(tgt, "seedbank-arrivals-0.1.0.jar"))
+        with open(os.path.join(tgt, "seedbank-arrivals-0.1.0-tests.jar"), "wb") as f:
+            f.write(b"T")
+        self.assertEqual(codes(package_final.package(self.root)), ["PF5"])
+
+    def test_rerun_removes_a_stale_jar_of_another_name(self):
+        with open(self.final("old-name-0.0.1.jar"), "wb") as f:
+            f.write(b"OLD")
+        self.assertEqual(package_final.package(self.root), [])
+        self.assertNotIn("old-name-0.0.1.jar", self.final_files())
+        self.assertIn("seedbank-arrivals-0.1.0.jar", self.final_files())
+
     def test_shaded_all_jar_fallback(self):
         tgt = os.path.join(self.java, "target")
         os.remove(os.path.join(tgt, "seedbank-arrivals-0.1.0.jar"))

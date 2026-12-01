@@ -8,8 +8,8 @@ and decides. Nobody else approves it, and nothing runs past it until it is appro
 | Phase before | `requirements` | `design` |
 | The owner reviews | `requirements.md` (scope, REQ, gaps, assumptions, corner cases), every draft test case in `test-cases.json`, open `Q-` ids | `design.md` (technology decision and its facts, modules, parameters and secrets by name, result convention, error policy, test strategy per TC), open `Q-` |
 | The owner decides | approve / change / reject each REQ and TC; answer the `Q-`; which domain skills apply | the technology (the score is advice, the owner may override), approve the design; for `ae` whether scratch unsealing is allowed |
-| Recorded by | `log` with their words, then `approve requirements`; test cases flipped to `approved` by the requirements phase for the ones they accepted | `log`, then `approve design [--ae-scratch-unseal]` and `target <t>` |
-| Unlocks | `advance design` | `advance implement` (also needs `target`) |
+| Recorded by | `log` (you); `approve requirements` and the `approved` flips are af-requirements'; `domain-skills` is yours | `log` (you); `target <t>`, then `approve design [--ae-scratch-unseal]` are af-design's |
+| Unlocks | you `advance design` | you `advance implement` (also needs `target`) |
 
 ## What counts as a yes
 
@@ -35,14 +35,17 @@ Never drip questions across turns. Never run the next phase while a gate is pend
 
 ## Recording the answer
 
+Who runs what, once:
+
 ```
-af_state.py <root> log "owner answers gate 1: <their words, no recorded values>"
-af_state.py <root> approve requirements          # gate 2: approve design; target <t>
-af_state.py <root> advance design                # the next phase
+af_state.py <root> log "owner answers gate 1: <their words, no recorded values>"     # you
+af_state.py <root> approve requirements                                              # af-requirements (gate 2: af-design, target first)
+af_state.py <root> domain-skills <a,b|none>                                          # you, gate 1, the owner's choice
+af_state.py <root> advance design                                                    # you, the next phase
 ```
 
-Then hand over to the next phase skill. `kb.domain_skills` gets the names the owner gave (the state file lists them
-at creation; if they change, `log` it and ask the owner to confirm the final list). Never a name you inferred.
+`domain-skills` accepts only installed skill names (folders with a `SKILL.md`, never an `af-` skill), rejects the
+rest, and logs the choice; "none" clears. Never a name you inferred.
 
 ## Pressure replies
 

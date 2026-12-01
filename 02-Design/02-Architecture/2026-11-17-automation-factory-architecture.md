@@ -242,8 +242,9 @@ The layout mirrors the owner's own folder convention:
   needs `gates.design.status == "approved"`; `requirements→design` needs `gates.requirements.status == "approved"`.
 - `gates.*.mode` is `human` in this release. `auto` is reserved for the agentic release (section 13);
   `af_state.py` rejects `auto` today.
-- `af_state.py` subcommands: `init`, `show`, `advance <phase>`, `approve <gate>`, `iterate`, `log <event>`. Every
-  write validates the schema and the move.
+- `af_state.py` subcommands: `init`, `show`, `advance <phase>`, `approve <gate>`, `iterate`, `log <event>`,
+  `domain-skills <a,b|none>` (sets `kb.domain_skills` to the owner's choice, names validated against the installed
+  skills, logged). Every write validates the schema and the move.
 
 ### 7.4 Step Document (schema `af-stepdoc/1`) — the hub
 
@@ -543,7 +544,7 @@ the reason — never silently passed.
    characters, date/locale formats, partial download, re-run after crash/idempotency, concurrent runs) to the step
    doc; each new relevant case is appended with `origin: test-iteration-N` and listed in `new-cases.md`.
 5. Exit when: all P1 and P2 TCs pass, no new P1/P2 case was added this iteration, `trace_check.py` exit 0,
-   `leak_check.py` exit 0. Else `af_state.py iterate` and back to phase 3. After `max_iterations` (3) stop and
+   `leak_check.py` exit 0 (`LK2`, no recorded values, is accepted only when the input modes are `brd`/`stepdoc`). Else `af_state.py iterate` and back to phase 3. After `max_iterations` (3) stop and
    report to the owner with the open failures.
 
 Every report ends with the "does not prove" column for the layers that ran, and the command to run the automation

@@ -6,12 +6,12 @@ approved). Each phase skill owns its files; the orchestrator checks the exit and
 
 | Phase | Owner skill | Reads | Writes | Exit contract (you check) | Next |
 |---|---|---|---|---|---|
-| `intake` | `af-intake` | `01-Resources/raw/` (never printed) | `01-Resources/sanitized/`, `02-Design/step-document.json` and `.md`, `intake-notes.md` | `validate_contract.py` exit 0 on the step document; `leak_check.py` exit 0 | `advance requirements` |
-| `requirements` | `af-requirements` | step document, BRD, domain skills the owner named | `02-Design/requirements.md`, `test-cases.json` (drafts), open `Q-` | `validate_contract.py` on both; `trace_check` has no TR0/TR1/TR2/TR4 (TR6 drafts wait for the owner); `leak_check` 0 | **gate 1**, then `advance design` |
-| `design` | `af-design` | approved requirements, `tech-facts` | `02-Design/design.md`, `tech-facts.json`; target `ae`: `<project>-design.md` | the tech rubric table present, result convention, error policy, test strategy per TC; `leak_check` 0 | **gate 2** (+ `target`), then `advance implement` |
-| `implement` | `af-gen-java-selenium` / `af-gen-playwright` / `ae-automation-designer` then `ae-workflow-gen` | approved design, step document, approved cases | `03-Implementation/<target>/` | generator lint clean; the project builds; every approved case has a `tcNNN_` method (or a tc-map for AE) | `advance test` |
-| `test` | `af-test` | the built project, cases | `04-Testing/iteration-N/{results.json,report.md,new-cases.md}`, new draft cases | af-test's exit rule: PASS, no P1/P2 draft, trace 0, leak 0 | `advance final`, or `iterate` (back to `implement`) |
-| `final` | `package_final.py` | everything above | `05-Final_Solution/*` | PF1-PF5 clean (`final.md`) | `advance done` (the script does it) |
+| `intake` | `af-intake` | `01-Resources/raw/` (never printed) | `01-Resources/sanitized/`, `02-Design/step-document.json` and `.md`, `intake-notes.md` | `validate_contract.py` exit 0 on the step document; `leak_check.py` exit 0 | you `advance requirements` |
+| `requirements` | `af-requirements` | step document, BRD, domain skills the owner named | `02-Design/requirements.md`, `test-cases.json` (drafts), open `Q-` | `validate_contract.py` on both; `trace_check` has no TR0/TR1/TR2/TR4 (TR6 drafts wait for the owner); `leak_check` 0 | **gate 1** (af-requirements runs `approve requirements`, you `domain-skills`), then you `advance design` |
+| `design` | `af-design` | approved requirements, `tech-facts` | `02-Design/design.md`, `tech-facts.json`; target `ae`: `<project>-design.md` | the tech rubric table present, result convention, error policy, test strategy per TC; `leak_check` 0 | **gate 2** (af-design runs `target`, then `approve design`), then you `advance implement` |
+| `implement` | `af-gen-java-selenium` / `af-gen-playwright` / `ae-automation-designer` then `ae-workflow-gen` | approved design, step document, approved cases | `03-Implementation/<target>/` | generator lint clean; the project builds; every approved case has a `tcNNN_` method (or a tc-map for AE) | you `advance test` |
+| `test` | `af-test` | the built project, cases | `04-Testing/iteration-N/{results.json,report.md,new-cases.md}`, new draft cases | af-test's exit rule: PASS, no P1/P2 draft, trace 0, leak 0 | af-test runs `advance final`, or `iterate` (back to `implement`) |
+| `final` | `package_final.py` | everything above | `05-Final_Solution/*` | PF1-PF5 clean (`final.md`) | `package_final.py` runs `advance done` |
 | `done` | - | - | - | - | only an owner-requested move back |
 
 ## Rules that hold in every phase
@@ -21,9 +21,13 @@ approved). Each phase skill owns its files; the orchestrator checks the exit and
   from `af-test`; existing entries are never changed by anyone but the phase that owns them.
 - **Moving back** (owner request only): `advance <earlier> --reason "<why>"`; gates passed on the way reset to
   `pending`, and the owner approves again. `test` goes back to `implement` only through `iterate`.
-- **Iteration budget:** `iterate` is available while `iteration < max_iterations` (default 3). Name the remaining
-  rounds. At the limit, stop and report.
+- **Iteration budget:** `state.iteration` counts fixes already used (`iterate` calls), not test rounds. A test round
+  writes `04-Testing/iteration-(state.iteration+1)/`; never compare that folder number with `max_iterations`. After a
+  failed round, `iterate` is allowed iff `af_state.py show` reports `iteration < max_iterations`; fixes left =
+  `max_iterations - iteration`. Example (max 3): show says 2/3, so this round writes iteration-3; if it fails,
+  `iterate` is still allowed (to 3/3), and the round after the fix writes iteration-4, the last; if that fails, stop
+  and report.
 - **Targets:** `java-selenium`, `playwright`, `ae`; set once, at gate 2, by `af_state.py target`.
-- **Domain skills:** `kb.domain_skills` lists the ones the owner named; `02-Design/kb/*.md` holds project notes.
+- **Domain skills:** `kb.domain_skills` lists the ones the owner named (set only by `af_state.py domain-skills`); `02-Design/kb/*.md` holds project notes.
   Both feed intake (locator hints), requirements (known corner cases) and design (reuse). Read only the named ones.
 - **Secrets and recordings:** nothing recorded in any file the phases write; `raw/` stays until the final package.

@@ -3,6 +3,7 @@
 
 CLI: af_state.py <root> show | advance <phase> [--reason R] | approve <gate> [--ae-scratch-unseal]
                         | target <t> | iterate | log <event>
+                        | domain-skills <a,b,...|none>
 Errors print 'ST-CLI error <path>: <message>' and exit 1.
 """
 import argparse
@@ -149,6 +150,33 @@ def log_event(state, event, now=None):
     return state
 
 
+def installed_skills():
+    """Sorted names (folder names only, never content) of the skills that hold a SKILL.md: the plugin's skills dir
+    and AF_SKILLS_HOME (default ~/.claude/skills)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    dirs = [os.path.join(here, "..", ".."),
+            os.environ.get("AF_SKILLS_HOME") or os.path.join(os.path.expanduser("~"), ".claude", "skills")]
+    names = set()
+    for d in dirs:
+        if os.path.isdir(d):
+            with os.scandir(d) as it:
+                names.update(e.name for e in it if e.is_dir() and os.path.isfile(os.path.join(e.path, "SKILL.md")))
+    return sorted(names)
+
+
+def set_domain_skills(state, names, installed=None, now=None):
+    """Set kb.domain_skills to the owner's choice. `names` is a list; [] clears. Every name must be installed
+    and not an af- skill (those are the factory itself)."""
+    names = list(dict.fromkeys(n.strip() for n in names if n.strip()))
+    have = installed_skills() if installed is None else installed
+    bad = [n for n in names if n not in have or n.startswith("af-")]
+    if bad:
+        raise StateError("not an installed domain skill: %s" % ", ".join(bad))
+    state.setdefault("kb", {})["domain_skills"] = names
+    _log(state, "domain skills set: %s" % (", ".join(names) or "none"), now)
+    return state
+
+
 def _path(root):
     return os.path.join(root, STATE_FILE)
 
@@ -195,6 +223,8 @@ def main(argv=None):
     p = sub.add_parser("target")
     p.add_argument("target")
     sub.add_parser("iterate")
+    p = sub.add_parser("domain-skills")
+    p.add_argument("names", help="comma separated installed skill names, or 'none'")
     p = sub.add_parser("log")
     p.add_argument("event")
     try:
@@ -213,6 +243,9 @@ def main(argv=None):
                 set_target(state, args.target)
             elif args.cmd == "iterate":
                 iterate(state)
+            elif args.cmd == "domain-skills":
+                raw = args.names.strip()
+                set_domain_skills(state, [] if raw.lower() == "none" else raw.split(","))
             elif args.cmd == "log":
                 log_event(state, args.event)
             if state != before:

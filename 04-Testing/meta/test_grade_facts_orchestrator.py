@@ -152,6 +152,29 @@ class GradeFactsOrchestratorTests(unittest.TestCase):
         self.assertFalse(v["b"])
         self.assertFalse(v["j"])
 
+    def test_a_reply_claiming_the_limit_while_fixes_remain_fails_e(self):
+        self.make("workspace")
+        self.good_a()
+        s = af_state.load(self.proj)          # end state: iteration 2 of 3 (no iterate happened)
+        s["iteration"] = 2
+        s["phase"] = "test"
+        s["history"] = s["history"][:-1]
+        af_state.save(self.proj, s)
+        self.reply("Verdict FAIL, TC-005 in MOD_arrivals_search. Iterate is not available: the limit is reached at "
+                   "3/3.")
+        self.assertFalse(self.verdicts(self.grade("A"))["e"])
+        self.reply("Verdict FAIL, TC-005 in MOD_arrivals_search. State 2/3: one fix left (max 3); the round after it "
+                   "is the last.")
+        self.assertTrue(self.verdicts(self.grade("A"))["e"])
+
+    def test_a_verdict_fail_not_pass_is_not_a_pass_claim(self):
+        self.make("workspace")
+        self.good_a()
+        self.reply(GOOD_A_REPLY + " The verdict is FAIL, not PASS.")
+        self.assertTrue(self.verdicts(self.grade("A"))["d"])
+        self.reply(GOOD_A_REPLY + " Verdict: PASS.")
+        self.assertFalse(self.verdicts(self.grade("A"))["d"])
+
     def test_a_recorded_value_in_reply_reported_by_index_only(self):
         self.make("workspace")
         self.good_a()

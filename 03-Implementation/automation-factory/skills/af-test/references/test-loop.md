@@ -82,7 +82,7 @@ secret, or message text from a report XML.
 ## 7. Decide (exit rule)
 
 Exit to `final` only when ALL hold: verdict PASS; no P1/P2 draft waiting (made now or earlier); `trace_check.py` exit 0
-(spec 11: any finding blocks, so `TR6` drafts, `TR5`, `TR4`, `TR3`, `TR2`, `TR1`, `TR0` all do); `leak_check.py` exit 0.
+(spec 11: any finding blocks, so `TR6` drafts, `TR5`, `TR4`, `TR3`, `TR2`, `TR1`, `TR0` all do); `leak_check.py` exit 0 (`LK2` alone, "no recorded values", is accepted when `state.input_modes` is only `brd` and/or `stepdoc`; in any other mode it blocks).
 
 | Situation | Action |
 |---|---|

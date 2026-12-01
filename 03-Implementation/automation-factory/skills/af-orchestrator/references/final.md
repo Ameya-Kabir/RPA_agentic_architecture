@@ -10,7 +10,7 @@ exit rule moved it there).
 | `PF1` | state is not `final`, or `af-state.json` cannot be read | the loop: finish `af-test`, do not edit the state |
 | `PF2` | latest `04-Testing/iteration-<highest N>/results.json` is missing or its verdict is not `PASS` (an older PASS does not count) | `af-test` / the generator |
 | `PF3` | `trace_check` reports anything (errors and `TR6` drafts alike); only codes are shown | the phase that owns the cause: requirements (drafts, TR1/2), generator (TR3/4), test (TR5) |
-| `PF4` | `leak_check` reports anything, including `LK2` (nothing to check against: `01-Resources/raw/` was removed or is empty) | restore `raw/` from the owner's inputs; remove the leaked value from the file named by code |
+| `PF4` | `leak_check` reports anything. `LK2` (no recorded values to check against) blocks when the input modes include `journey` or `html` (`raw/` was removed or is empty: restore it from the owner's inputs); it is accepted when the modes are only `brd` and/or `stepdoc` (the report then says "Leak check: nothing checked (no journey or page)"). Any other code: remove the leaked value from the file named |
 | `PF5` | no artefact | java-selenium / playwright: shaded jar `03-Implementation/<target>/target/<artifactId>-<version>.jar` (or `*-all.jar`; `original-*` never counts): run `mvnw -q -B -DskipTests package`. `ae`: `03-Implementation/ae/` missing or empty |
 
 Findings print as `<CODE> <severity> <path>: <message>`, codes and counts only, never file content or values.
