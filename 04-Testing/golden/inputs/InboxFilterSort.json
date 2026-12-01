@@ -1,0 +1,60 @@
+{
+  "browser": "Google Chrome",
+  "URL": "http://localhost:8765/inbox.html",
+  "actions": [
+    {
+      "eventType": "Web Set Value",
+      "id": "statusFilter",
+      "className": "",
+      "tagName": "SELECT",
+      "cssSelector": "#statusFilter",
+      "xPath": "//select[@id='statusFilter']",
+      "absXPath": "/html/body/p/select[1]",
+      "name": "statusFilter",
+      "iframeIndices": "1",
+      "iframeXPath": "//frame[@id='inboxContent']",
+      "stepName": "Status",
+      "value": "Everything",
+      "linkText": "",
+      "allPossibleXPaths": [
+        "//select[@id='statusFilter']"
+      ]
+    },
+    {
+      "eventType": "Web Set Value",
+      "id": "sortOrder",
+      "className": "",
+      "tagName": "SELECT",
+      "cssSelector": "#sortOrder",
+      "xPath": "//select[@id='sortOrder']",
+      "absXPath": "/html/body/p/select[2]",
+      "name": "sortOrder",
+      "iframeIndices": "1",
+      "iframeXPath": "//frame[@id='inboxContent']",
+      "stepName": "Sort",
+      "value": "Date received",
+      "linkText": "",
+      "allPossibleXPaths": [
+        "//select[@id='sortOrder']"
+      ]
+    },
+    {
+      "eventType": "Web Click",
+      "id": "btnApply",
+      "className": "",
+      "tagName": "BUTTON",
+      "cssSelector": "#btnApply",
+      "xPath": "//button[@id='btnApply']",
+      "absXPath": "/html/body/p/button",
+      "name": "",
+      "iframeIndices": "1",
+      "iframeXPath": "//frame[@id='inboxContent']",
+      "stepName": "Apply",
+      "value": "",
+      "linkText": "",
+      "allPossibleXPaths": [
+        "//button[@id='btnApply']"
+      ]
+    }
+  ]
+}

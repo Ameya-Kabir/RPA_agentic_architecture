@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>One-time code form</title>
+</head>
+<body>
+<form id="otpForm" action="#" onsubmit="return false;">
+  <label for="otpCode">Passcode</label>
+  <input type="text" id="otpCode" name="otpCode" placeholder="Enter code" autocomplete="off"><br>
+  <button type="button" id="btnVerify">Verify</button>
+  <p id="otpError" style="display:none">Enter the code.</p>
+</form>
+<script>
+document.getElementById('btnVerify').addEventListener('click', function () {
+  if (document.getElementById('otpCode').value.length > 0) {
+    window.top.location.href = 'inbox.html';
+  } else {
+    document.getElementById('otpError').style.display = 'block';
+  }
+});
+</script>
+</body>
+</html>

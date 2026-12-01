@@ -1,0 +1,97 @@
+{
+  "browser": "Google Chrome",
+  "URL": "http://localhost:8765/inbox-list.html",
+  "actions": [
+    {
+      "eventType": "Web Click",
+      "id": "",
+      "className": "item-link",
+      "tagName": "A",
+      "cssSelector": "a.item-link",
+      "xPath": "//a[text()='Test Patient Alpha']",
+      "absXPath": "/html/body/table/tbody/tr[1]/td[1]/a",
+      "name": "",
+      "iframeIndices": "1",
+      "iframeXPath": "//frame[@id='inboxContent']",
+      "stepName": "Test Patient Alpha",
+      "value": "",
+      "linkText": "Test Patient Alpha",
+      "allPossibleXPaths": [
+        "//a[text()='Test Patient Alpha']",
+        "//a[@class='item-link']"
+      ]
+    },
+    {
+      "eventType": "Web Get Value",
+      "id": "patientName",
+      "className": "",
+      "tagName": "TD",
+      "cssSelector": "#patientName",
+      "xPath": "//td[@id='patientName']",
+      "absXPath": "/html/body/table/tr[1]/td",
+      "name": "",
+      "iframeIndices": "1",
+      "iframeXPath": "//frame[@id='inboxContent']",
+      "stepName": "Patient name",
+      "value": "Test Patient Alpha",
+      "linkText": "",
+      "allPossibleXPaths": [
+        "//td[@id='patientName']"
+      ]
+    },
+    {
+      "eventType": "Web Get Value",
+      "id": "patientDob",
+      "className": "",
+      "tagName": "TD",
+      "cssSelector": "#patientDob",
+      "xPath": "//td[@id='patientDob']",
+      "absXPath": "/html/body/table/tr[2]/td",
+      "name": "",
+      "iframeIndices": "1",
+      "iframeXPath": "//frame[@id='inboxContent']",
+      "stepName": "Date of birth",
+      "value": "1970-01-01",
+      "linkText": "",
+      "allPossibleXPaths": [
+        "//td[@id='patientDob']"
+      ]
+    },
+    {
+      "eventType": "Web Get Value",
+      "id": "patientMrn",
+      "className": "",
+      "tagName": "TD",
+      "cssSelector": "#patientMrn",
+      "xPath": "//td[@id='patientMrn']",
+      "absXPath": "/html/body/table/tr[3]/td",
+      "name": "",
+      "iframeIndices": "1",
+      "iframeXPath": "//frame[@id='inboxContent']",
+      "stepName": "Record number",
+      "value": "TST-0001",
+      "linkText": "",
+      "allPossibleXPaths": [
+        "//td[@id='patientMrn']"
+      ]
+    },
+    {
+      "eventType": "Web Click",
+      "id": "lnkBack",
+      "className": "",
+      "tagName": "A",
+      "cssSelector": "#lnkBack",
+      "xPath": "//a[@id='lnkBack']",
+      "absXPath": "/html/body/p/a",
+      "name": "",
+      "iframeIndices": "1",
+      "iframeXPath": "//frame[@id='inboxContent']",
+      "stepName": "Back to list",
+      "value": "",
+      "linkText": "Back to list",
+      "allPossibleXPaths": [
+        "//a[@id='lnkBack']"
+      ]
+    }
+  ]
+}

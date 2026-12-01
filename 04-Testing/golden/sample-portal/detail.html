@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Item detail</title>
+</head>
+<body>
+<h2>Patient details</h2>
+<p><a id="lnkBack" href="inbox-list.html">Back to list</a></p>
+<table id="detailTable">
+  <tr><th>Patient name</th><td id="patientName"></td></tr>
+  <tr><th>Date of birth</th><td id="patientDob"></td></tr>
+  <tr><th>Record number</th><td id="patientMrn"></td></tr>
+  <tr><th>Reason</th><td id="referralReason"></td></tr>
+</table>
+<p id="notFound" style="display:none">Item not found.</p>
+<script>
+// Invented patients. The item is selected by ?id=N.
+var DETAILS = {
+  '1': {name: 'Test Patient Alpha',   dob: '1970-01-01', mrn: 'TST-0001', reason: 'Invented referral one'},
+  '2': {name: 'Test Patient Bravo',   dob: '1980-02-02', mrn: 'TST-0002', reason: 'Invented referral two'},
+  '3': {name: 'Test Patient Charlie', dob: '1990-03-03', mrn: 'TST-0003', reason: 'Invented referral three'}
+};
+var m = /[?&]id=([^&]*)/.exec(window.location.search);
+var d = m ? DETAILS[decodeURIComponent(m[1])] : null;
+if (d) {
+  document.getElementById('patientName').textContent = d.name;
+  document.getElementById('patientDob').textContent = d.dob;
+  document.getElementById('patientMrn').textContent = d.mrn;
+  document.getElementById('referralReason').textContent = d.reason;
+} else {
+  document.getElementById('detailTable').style.display = 'none';
+  document.getElementById('notFound').style.display = 'block';
+}
+</script>
+</body>
+</html>

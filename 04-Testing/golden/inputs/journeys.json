@@ -1,0 +1,8 @@
+{
+  "order": [
+    {"file": "Login.json", "module": "MOD_login"},
+    {"file": "Otp.json", "module": "MOD_otp"},
+    {"file": "InboxFilterSort.json", "module": "MOD_inbox_filter_sort"},
+    {"file": "ReadDetails.json", "module": "MOD_read_details"}
+  ]
+}
