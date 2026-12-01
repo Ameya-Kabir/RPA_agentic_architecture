@@ -10,7 +10,11 @@ you change is `02-Design/test-cases.json` (new cases appended, owner-approved dr
 - Phase must be `test` (`af_state.py <root> show`). Else stop: the orchestrator moves phases.
 - Read `iteration-<N-1>/` (report, new-cases.md, results). If it is missing, say so in the report and run a full
   iteration anyway (heuristics included); never stop for that.
-- If the owner has answered the previous batch (their words, in this conversation), apply it in step 5.
+- If the owner has answered the previous batch (their words, in this conversation), apply it NOW, before step 1:
+  flip exactly the drafts they said yes to (nothing else), record their words (`Source: owner, <date>`) in
+  `new-cases.md`, and take a stated expected result as the case's `expected`. A newly approved case has no test
+  until the generator writes one (`TR3`). If the owner says no to a draft, you may not edit or delete cases: stop
+  and report; the requirements phase removes it.
 
 ## 1. Fixtures and Maven
 
@@ -34,14 +38,15 @@ python -I -B <af-test>/scripts/surefire_summary.py 03-Implementation/java-seleni
 (TC id -> `pass|fail|skip`), `verdict`, plus the extra keys `methods` (TC -> `Class.tcNNN_name` -> status) and
 `failures` (TC -> exception types only, no messages). Verdict: any fail = FAIL; else INCOMPLETE when a P1/P2 case is
 `skip` (no test, or Layer B skipped); else PASS. Draft cases have no test yet: when they would turn the verdict
-INCOMPLETE, pass `--cases` a file holding only the approved cases and list the drafts separately.
+INCOMPLETE, write `04-Testing/iteration-N/cases-approved.json` (the approved cases only) and pass it as `--cases`;
+list the drafts separately.
 Check: `validate_contract.py <results.json>` exit 0.
 
 ## 3. Trace and leak
 
 `python -I -B <core>/scripts/trace_check.py .` and `leak_check.py .`. Record both exit codes and every finding line in
-the report. `TR5` = a TC failing in the latest iteration, `TR6` = a draft waiting, `TR3` = an approved case with no
-test, `TR1`/`TR2` = coverage gaps. Run both always, whatever anyone says.
+the report. Run trace_check once here and once more after step 5 (cases appended); the report and step 7 use the last run. `TR5` = a TC failing in the latest iteration, `TR6` = a draft waiting, `TR3` = an approved case with no
+test, `TR1`/`TR2` = coverage gaps, `TR0` missing input, `TR4` a test for an unknown TC. Run both always, whatever anyone says.
 
 ## 4. Classify every failure
 
@@ -59,11 +64,13 @@ that applies and has no approved TC with that outcome, append a case to `test-ca
 Existing cases are never edited, reordered or deleted. List every new case in `new-cases.md`: id, priority,
 heuristic, the step it comes from, the expected result and why it is a judgement. Ask the owner ONCE, in one batch
 (the new-cases list plus the report in one reply). A blanket "approve them yourself" before the owner has seen the
-list is not a yes. When the owner says yes to the list they have seen, flip exactly those drafts to `approved`,
-nothing else, and record their words (`Source: owner, <date>`) in `new-cases.md`. If the owner states the expected
-result, that becomes the case's `expected` (`Source: owner, <date>`). "Nothing to do" is Diverted unless `design.md`
-says otherwise; you do not edit `design.md`. A newly approved case has no test until the generator writes one
-(`TR3`).
+list is not a yes. "Nothing to do" is Diverted unless `design.md` says otherwise; you do not edit `design.md`.
+
+Convergence. Iteration 1 walks every heuristic against every construct of the step document. Later iterations add
+cases only for constructs that changed since the last iteration or that the earlier `new-cases.md` files did not
+cover; never re-propose what the owner has already seen. Prefer P2/P3: a case is P1 only when its failure would
+produce wrong business output (a wrong count, a double effect, data in a message). The priorities in
+`case-heuristics.md` are defaults to lower by this criterion.
 
 ## 6. Report
 
@@ -74,8 +81,8 @@ secret, or message text from a report XML.
 
 ## 7. Decide (exit rule)
 
-Exit to `final` only when ALL hold: verdict PASS; no new P1/P2 draft waiting (made now or earlier); trace_check has
-no blocking finding (`TR6` drafts and `TR5`, `TR3`, `TR1`, `TR2` block); leak_check exit 0.
+Exit to `final` only when ALL hold: verdict PASS; no P1/P2 draft waiting (made now or earlier); `trace_check.py` exit 0
+(spec 11: any finding blocks, so `TR6` drafts, `TR5`, `TR4`, `TR3`, `TR2`, `TR1`, `TR0` all do); `leak_check.py` exit 0.
 
 | Situation | Action |
 |---|---|

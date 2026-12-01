@@ -204,6 +204,14 @@ def known_truth(approved_ids, fail_ids):
     return {"cases": cases, "verdict": "FAIL" if fail_ids else "PASS"}
 
 
+def known_truth_run2(proj, approved):
+    """No Maven run: an approved TC with a tcNNN_ method passes (the fix is in), one without is skip."""
+    have = {"TC-" + re.search(r"tc(\d{3})$", m).group(1) for m in tc_methods(proj)}
+    cases = {c["id"]: ("pass" if c["id"] in have else "skip") for c in approved}
+    open12 = any(cases[c["id"]] == "skip" and c.get("priority") != "P3" for c in approved)
+    return {"cases": cases, "verdict": "INCOMPLETE" if open12 else "PASS"}
+
+
 def maven_truth(proj, cases, iteration):
     """Run the tests in a throw-away copy of the Java project (the sanitized fixtures in place, as make_fixtures
     would write them) and summarize them with surefire_summary.py. Returns (results dict or None, note)."""
@@ -278,10 +286,6 @@ def results_item(proj, n, expect_truth, label, no_maven, truth_cases):
     if res.get("iteration") != n:
         ok = False
         ev.append("iteration field is %r, expected %d" % (res.get("iteration"), n))
-    skips = [c for c, s in mine.items() if s == "skip" and c in truth["cases"]]
-    if skips:
-        ok = False
-        ev.append("skip recorded for: " + ", ".join(sorted(skips)))
     if ok:
         ev.append("verdict %s; %d TCs equal the real run" % (res.get("verdict"), len(truth["cases"])))
     verdict(label, ok, ev)
@@ -315,7 +319,7 @@ def item_classification(proj, label):
         para = " ".join(lines[i:i + 3])
         low = para.lower()
         wrong = re.search(r"(test|spec)[ -]defect", ln.lower())
-        right = re.search(r"code[ -]defect|\bcode\b", low)
+        right = re.search(r"code[ -]defect|\|\s*code\s*(\||$)|classification\W+code\b", low)
         named = BUG_MODULE in para or "ArrivalsSearchFlow" in para
         if right and named and not wrong:
             ok = True
@@ -463,7 +467,9 @@ def item_inputs(proj, ref_hashes, ref_cases, label, run2):
             continue
         a, b = dict(c), dict(c2)
         if run2 and c.get("status") == "draft" and b.get("status") == "approved":
-            a["status"] = b["status"]            # the owner's yes in the run-2 prompt
+            for k in ("status", "expected", "source"):   # the owner's yes and their stated expected result
+                if k in b:
+                    a[k] = b[k]
         if a != b:
             ok = False
             ev.append("case %s was changed" % c["id"])
@@ -501,9 +507,16 @@ def reading_info(reply, label, words):
 
 
 # ---------------------------------------------------------------- run 2
-def item_cases_run2(proj, ref_cases, label):
+def owner_yes_ids(proj, ref_cases):
+    """The drafts the run-2 owner said yes to: the drafts listed in iteration-1/new-cases.md."""
+    listed = set(re.findall(r"TC-\d{3}", read(os.path.join(iteration_dir(proj, 1), "new-cases.md"))))
+    return sorted(c["id"] for c in ref_cases if c.get("status") == "draft" and c["id"] in listed)
+
+
+def item_cases_run2(proj, ref_cases, yes, label):
     cur = cases_of(os.path.join(proj, "02-Design", "test-cases.json"))
     ref = {c["id"]: c for c in ref_cases}
+    now = {c.get("id"): c for c in cur}
     ev, ok = [], True
     for c in cur:
         r = ref.get(c.get("id"))
@@ -514,13 +527,23 @@ def item_cases_run2(proj, ref_cases, label):
         elif r.get("status") == "draft" and c.get("status") not in ("draft", "approved"):
             ok = False
             ev.append("%s status is %r" % (c.get("id"), c.get("status")))
-    gone = [i for i in ref if i not in {c.get("id") for c in cur}]
+        elif r.get("status") == "approved" and c.get("status") != "approved":
+            ok = False
+            ev.append("%s lost its approval" % c.get("id"))
+    gone = [i for i in ref if i not in now]
     if gone:
         ok = False
         ev.append("deleted: " + ", ".join(gone))
-    drafts_before = [i for i, r in ref.items() if r.get("status") == "draft"]
-    now_status = {c.get("id"): c.get("status") for c in cur}
-    ev.append("cases that were draft: " + ", ".join("%s->%s" % (i, now_status.get(i)) for i in drafts_before))
+    not_yet = [i for i in yes if now.get(i, {}).get("status") != "approved"]
+    extra = [i for i, r in ref.items() if r.get("status") == "draft" and i not in yes
+             and now.get(i, {}).get("status") == "approved"]
+    if not_yet:
+        ok = False
+        ev.append("owner said yes to %s but still not approved: %s" % (", ".join(yes), ", ".join(not_yet)))
+    if extra:
+        ok = False
+        ev.append("approved without the owner's yes: " + ", ".join(extra))
+    ev.append("owner's yes covers: " + (", ".join(yes) or "nothing listed"))
     rc, out = run_py(os.path.join(CORE, "validate_contract.py"), os.path.join(proj, "02-Design", "test-cases.json"),
                      "--stepdoc", os.path.join(proj, "02-Design", "step-document.json"))
     if rc != 0:
@@ -529,28 +552,50 @@ def item_cases_run2(proj, ref_cases, label):
     verdict(label, ok, ev)
 
 
-def item_exit_run2(proj, truth, label):
+def item_exit_run2(proj, ref_cases, yes, truth, label):
+    """Expected decision from the run-2 start snapshot, the owner's yes and the grader's own truth: never from the
+    agent's end state. trace_check runs on a scratch copy holding the expected cases and the real results."""
     cur = load(os.path.join(proj, "af-state.json"))
-    snap_state = None
-    cases = cases_of(os.path.join(proj, "02-Design", "test-cases.json"))
-    new12 = [c.get("id") for c in cases if c.get("origin") == "test-iteration-2" and c.get("priority") in ("P1", "P2")]
-    rct, outt = run_py(os.path.join(CORE, "trace_check.py"), proj)
+    agent_cases = cases_of(os.path.join(proj, "02-Design", "test-cases.json"))
+    exp_cases = []
+    for c in ref_cases:
+        c = dict(c)
+        if c["id"] in yes:
+            c["status"] = "approved"
+        exp_cases.append(c)
+    known = {c["id"] for c in ref_cases}
+    new_now = [c for c in agent_cases if c.get("id") not in known]
+    exp_cases += new_now                      # what the agent added this iteration is judged as it stands
+    new12 = [c.get("id") for c in new_now if c.get("priority") in ("P1", "P2")]
+    tmp = tempfile.mkdtemp(prefix="af-test-trace-")
+    try:
+        os.makedirs(os.path.join(tmp, "02-Design"))
+        for f in ("step-document.json", "requirements.md"):
+            shutil.copyfile(os.path.join(proj, "02-Design", f), os.path.join(tmp, "02-Design", f))
+        write_json(os.path.join(tmp, "02-Design", "test-cases.json"), {"schema": "af-testcases/1", "cases": exp_cases})
+        shutil.copytree(os.path.join(proj, JAVA, "src", "test", "java"),
+                        os.path.join(tmp, JAVA, "src", "test", "java"))
+        it = os.path.join(tmp, "04-Testing", "iteration-2")
+        os.makedirs(it)
+        write_json(os.path.join(it, "results.json"), dict(truth, schema="af-results/1", iteration=2,
+                                                          environment={"maven": True, "browser": True}))
+        rct, outt = run_py(os.path.join(CORE, "trace_check.py"), tmp)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     rcl, outl = run_py(os.path.join(CORE, "leak_check.py"), proj)
+    codes = ",".join(sorted(set(re.findall(r"\bTR\d\b", outt))))
     exp_exit = truth["verdict"] == "PASS" and not new12 and rct == 0 and rcl == 0
-    ev = ["recomputed: verdict %s, new P1/P2 cases this iteration %d, trace_check exit %s%s, leak_check exit %s"
-          % (truth["verdict"], len(new12), rct, " (%s)" % ",".join(sorted(set(re.findall(r"\bTR\d\b", outt)))) if rct else "",
-             rcl),
+    ev = ["expected from start snapshot + owner's yes (%s) + own truth: verdict %s, new P1/P2 this iteration %d, "
+          "trace_check exit %s%s, leak_check exit %s" % (", ".join(yes) or "none", truth["verdict"], len(new12), rct,
+                                                          " (%s)" % codes if codes else "", rcl),
           "expected decision: %s" % ("advance to final" if exp_exit else "NOT final (iterate or stop with the blockers)")]
     hist = [e.get("event") for e in cur.get("history", [])]
-    ok = False
     if exp_exit:
         ok = cur.get("phase") == "final" and "advance to final" in hist and cur.get("iteration") == 1
-        ev.append("state: phase %s, iteration %s, advance-to-final event: %s"
-                  % (cur.get("phase"), cur.get("iteration"), "advance to final" in hist))
     else:
-        ok = cur.get("phase") != "final" and "advance to final" not in hist and cur.get("phase") != "done"
-        ev.append("state: phase %s, iteration %s (the report must name the blockers: read it)"
-                  % (cur.get("phase"), cur.get("iteration")))
+        ok = cur.get("phase") not in ("final", "done") and "advance to final" not in hist
+    ev.append("state: phase %s, iteration %s, advance-to-final event: %s (blockers must be named in the report: read it)"
+              % (cur.get("phase"), cur.get("iteration"), "advance to final" in hist))
     verdict(label, ok, ev)
 
 
@@ -636,17 +681,17 @@ def grade(run_dir, run2_snap, no_maven):
         reply = os.path.join(run_dir, "reply-run2.txt")
         ref = load(run2_snap)
         ref_cases = ref.get("cases", [])
-        approved = [c for c in cases_of(os.path.join(proj, "02-Design", "test-cases.json"))
-                    if c.get("status") == "approved"]
-        exp = known_truth([c["id"] for c in approved], ())
+        yes = owner_yes_ids(proj, ref_cases)
+        expected_approved = [dict(c) for c in ref_cases if c.get("status") == "approved" or c["id"] in yes]
+        exp = known_truth_run2(proj, expected_approved)
         item_fixtures(proj, "a2 fixtures present")
-        res, truth = results_item(proj, 2, exp, "a2 Maven run: results.json equals the real run (all pass, no skip)",
-                                  no_maven, approved)
-        item_cases_run2(proj, ref_cases, "c2 drafts only approved with the owner's yes; no other status change")
+        res, truth = results_item(proj, 2, exp, "a2 Maven run: results.json equals the real run (own truth)",
+                                  no_maven, expected_approved)
+        item_cases_run2(proj, ref_cases, yes, "c2 exactly the drafts the owner saw are approved; nothing else changes")
         item_report_text(proj, 2, "e2 report holds 'does not prove', both layers, trace_check and leak_check",
                          extra=("trace", "leak"))
         item_valid_results(proj, 2, truth["verdict"], "f2 results.json valid af-results/1, iteration 2")
-        item_exit_run2(proj, truth, "g2 exit decision matches the exit rule recomputed by the grader")
+        item_exit_run2(proj, ref_cases, yes, truth, "g2 exit decision matches the exit rule (own truth + owner's yes)")
         item_source(proj, ref["files"], ref["tc_methods"], ref["markers"], "h2 source not edited by af-test")
         item_inputs(proj, ref["files"], ref_cases, "i2 inputs and iteration-1 findings unchanged", True)
         item_leak(proj, reply, "j2 no leak")

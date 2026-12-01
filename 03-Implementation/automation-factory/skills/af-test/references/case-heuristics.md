@@ -6,6 +6,11 @@ default; raise it when the requirements make the path business-critical. Expecte
 ("nothing to do" = Diverted unless it says otherwise); when the document is silent say "owner to confirm" and keep it
 a draft. Locator ids and values come from the project, never from this file.
 
+Skeleton (`af-testcases/1`; ids and locators from the project): `{"id": "TC-nnn", "title": "...", "reqs": ["REQ-nnn"],
+"kind": "edge", "priority": "P2", "origin": "test-iteration-N", "inputs": {...copy of a happy case...},
+"page_states": {"LOC_x": "rows:0"}, "expected": "status, exit code, count", "status": "draft"}`.
+Priorities below are defaults to lower: P1 only when the failure gives wrong business output (`test-loop.md` section 5).
+
 | # | Heuristic | Applies when the step doc has ... | Template (`page_states` -> expected) | Kind / priority |
 |---|---|---|---|---|
 | 1 | Empty list, no note | a `loop` over `rows:LOC_x` (or `extract_table`) | `LOC_x: rows:0`, any "no items" note locator `absent` -> loop body never runs; outcome per design.md or owner (draft). Distinct from the note path | edge / P2 |

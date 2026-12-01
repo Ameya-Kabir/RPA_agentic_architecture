@@ -68,8 +68,9 @@ class DocsTests(unittest.TestCase):
     def test_references_state_the_rules(self):
         loop = read(os.path.join(REFS, "test-loop.md"))
         for needle in ("--iteration N", "--build-id", "--no-browser", "--no-maven", "`methods`", "`failures`",
-                       "TR6", "state.iteration + 1", "origin:\ntest-iteration-N", "iterate"):
-            self.assertIn(needle, loop.replace("`origin: test-iteration-N`", "origin:\ntest-iteration-N"))
+                       "TR6", "state.iteration + 1", "test-iteration-N", "iterate", "exit 0", "cases-approved.json",
+                       "Convergence"):
+            self.assertIn(needle, loop)
         layers = read(os.path.join(REFS, "layers.md"))
         self.assertIn("that the real portal matches the fixtures", layers)
         self.assertIn("anything about real pages", layers)

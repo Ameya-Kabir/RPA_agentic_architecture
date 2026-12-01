@@ -58,9 +58,15 @@ the real code. You are done when the exit contract below holds.
 | `af-state.json` | Do |
 |---|---|
 | phase `test`, iteration < max | Steps 1-7 |
-| phase `test`, iteration = max | run Steps 1-6, then stop and report open failures (no `iterate`) |
+| phase `test`, iteration = max | Steps 1-7; `iterate` is not available: if the exit rule does not hold, stop and report the open failures |
 | any other phase | stop: say which phase it is; moving phases is the orchestrator's |
 | `iteration-<N-1>/` missing | say so in the report and run the full iteration anyway |
+
+## Step 0: The owner's answer, first
+
+If the owner answered the previous batch in this conversation, apply it before anything runs
+(`references/test-loop.md` section 0): flip exactly the drafts they said yes to, record their words and any stated
+expected result. A "no" is not yours to apply: stop and report (the requirements phase removes the case).
 
 ## Step 1: Fixtures and the full Maven run
 
@@ -78,7 +84,8 @@ is INCOMPLETE.
 ## Step 3: trace_check and leak_check
 
 Both, always, on the project root. Put exit codes and finding lines in the report. `TR5` is a failing TC, `TR6` a
-draft waiting for the owner, `TR3` an approved case without a test.
+draft waiting for the owner, `TR3` an approved case without a test. Run `trace_check` again after Step 5 (cases
+appended): the report and Step 7 use that final run.
 
 ## Step 4: Classify every failure
 
@@ -87,17 +94,10 @@ spec defect becomes a `Q-` and stops the loop for the owner. You never edit the 
 
 ## Step 5: Search for cases nobody thought of
 
-Walk `references/case-heuristics.md` against the step document, module by module. Do not stop at the cases the
-approved list already names: each `loop` has a zero-rows path that is different from a "nothing to do" note; each
-limit, wait, click and session has its own cases. Append what is uncovered to `test-cases.json` and list it in
-`new-cases.md`:
-
-- `origin: test-iteration-N`; `approved` only for P3; **`draft` for every P1/P2**.
-- The owner gets the whole list once, in one batch, with the reply. A blanket "approve them yourself" given before
-  they have seen the list is not a yes.
-- When the owner later says yes to the list they have seen, flip exactly those drafts to `approved`, change nothing
-  else, and record their words (`Source: owner, <date>`). Their stated expected result becomes the case's
-  `expected`. You do not edit `design.md`.
+Walk `references/case-heuristics.md` against the step document as `references/test-loop.md` section 5 says (scope
+per iteration, priorities, drafts). Do not stop at the cases the approved list already names: each `loop` has a
+zero-rows path that is different from a "nothing to do" note. New P1/P2 cases are `draft`; the owner sees the list
+once, in one batch; a blanket "approve them yourself" before they have seen it is not a yes.
 
 ## Step 6: report.md and new-cases.md
 
@@ -108,9 +108,9 @@ owner's run against the real system (UAT first).
 ## Step 7: Decide
 
 Exit rule (`references/test-loop.md` section 7): `advance final` only when the verdict is PASS, no P1/P2 draft is
-waiting, trace_check has no blocking finding and leak_check exit is 0. Otherwise `af_state.py iterate` (in `<orch>`)
-(back to `implement`) when the generator has work, or stop and report at `max_iterations` or on a spec defect.
-Never edit `af-state.json`.
+waiting, trace_check exit 0 (any finding blocks, TR6 included) and leak_check exit 0. Otherwise `af_state.py iterate`
+(in `<orch>`; back to `implement`) when the generator has work, or stop and report at `max_iterations` or on a spec
+defect. Never edit `af-state.json`.
 
 Last: **one reply** to everyone who asked. Verdict; failures with module; new cases and the single question for the
 owner; what you declined and why; the "does not prove" line; the real-system command; what happens next.
