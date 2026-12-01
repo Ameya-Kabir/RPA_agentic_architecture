@@ -1,0 +1,290 @@
+{
+  "LOC_depot_user": {
+    "frames": [],
+    "strategies": [
+      {
+        "by": "id",
+        "value": "tw-user"
+      },
+      {
+        "by": "name",
+        "value": "operatorId"
+      },
+      {
+        "by": "xpath",
+        "value": "//form[@name='depotSignIn']//input[@name='operatorId']"
+      }
+    ]
+  },
+  "LOC_depot_passkey": {
+    "frames": [],
+    "strategies": [
+      {
+        "by": "id",
+        "value": "tw-pass"
+      },
+      {
+        "by": "name",
+        "value": "passkey"
+      },
+      {
+        "by": "xpath",
+        "value": "//input[@name='passkey' and @type='password']"
+      }
+    ]
+  },
+  "LOC_sign_in_button": {
+    "frames": [],
+    "strategies": [
+      {
+        "by": "id",
+        "value": "tw-signin"
+      },
+      {
+        "by": "xpath",
+        "value": "//button[@id='tw-signin']"
+      }
+    ]
+  },
+  "LOC_sign_in_rejected": {
+    "frames": [],
+    "strategies": [
+      {
+        "by": "id",
+        "value": "tw-signin-error"
+      },
+      {
+        "by": "css",
+        "value": "div.signin-error"
+      }
+    ]
+  },
+  "LOC_arrivals_tab": {
+    "frames": [
+      {
+        "by": "name",
+        "value": "twNav"
+      }
+    ],
+    "strategies": [
+      {
+        "by": "id",
+        "value": "navArrivals"
+      },
+      {
+        "by": "xpath",
+        "value": "//button[@id='navArrivals']"
+      }
+    ]
+  },
+  "LOC_depot_picker": {
+    "frames": [
+      {
+        "by": "name",
+        "value": "twWork"
+      }
+    ],
+    "strategies": [
+      {
+        "by": "id",
+        "value": "depotSelect"
+      },
+      {
+        "by": "name",
+        "value": "depot"
+      }
+    ]
+  },
+  "LOC_find_parcels": {
+    "frames": [
+      {
+        "by": "name",
+        "value": "twWork"
+      }
+    ],
+    "strategies": [
+      {
+        "by": "id",
+        "value": "findParcels"
+      },
+      {
+        "by": "xpath",
+        "value": "//button[@id='findParcels']"
+      }
+    ]
+  },
+  "LOC_loading_banner": {
+    "frames": [
+      {
+        "by": "name",
+        "value": "twWork"
+      }
+    ],
+    "strategies": [
+      {
+        "by": "id",
+        "value": "loadingBanner"
+      },
+      {
+        "by": "css",
+        "value": "div.loading-banner"
+      }
+    ]
+  },
+  "LOC_no_parcels_note": {
+    "frames": [
+      {
+        "by": "name",
+        "value": "twWork"
+      }
+    ],
+    "strategies": [
+      {
+        "by": "id",
+        "value": "noParcelsNote"
+      },
+      {
+        "by": "css",
+        "value": "p.no-parcels"
+      }
+    ]
+  },
+  "LOC_parcel_rows": {
+    "frames": [
+      {
+        "by": "name",
+        "value": "twWork"
+      }
+    ],
+    "strategies": [
+      {
+        "by": "css",
+        "value": "table#arrivalsGrid tbody tr"
+      },
+      {
+        "by": "xpath",
+        "value": "//table[@id='arrivalsGrid']/tbody/tr"
+      }
+    ]
+  },
+  "LOC_parcel_ref_cell": {
+    "frames": [
+      {
+        "by": "name",
+        "value": "twWork"
+      }
+    ],
+    "strategies": [
+      {
+        "by": "css",
+        "value": "table#arrivalsGrid tbody td.parcel-ref"
+      },
+      {
+        "by": "xpath",
+        "value": "//table[@id='arrivalsGrid']//td[@class='parcel-ref']"
+      }
+    ]
+  },
+  "LOC_parcel_link": {
+    "frames": [
+      {
+        "by": "name",
+        "value": "twWork"
+      }
+    ],
+    "strategies": [
+      {
+        "by": "xpath",
+        "value": "//table[@id='arrivalsGrid']//a[@data-parcel='${parcel_ref}']"
+      },
+      {
+        "by": "css",
+        "value": "a[data-parcel='${parcel_ref}']"
+      }
+    ]
+  },
+  "LOC_germination_grade": {
+    "frames": [
+      {
+        "by": "name",
+        "value": "twWork"
+      },
+      {
+        "by": "name",
+        "value": "twDetail"
+      }
+    ],
+    "strategies": [
+      {
+        "by": "id",
+        "value": "germGrade"
+      },
+      {
+        "by": "xpath",
+        "value": "//span[@id='germGrade']"
+      }
+    ]
+  },
+  "LOC_mark_received": {
+    "frames": [
+      {
+        "by": "name",
+        "value": "twWork"
+      },
+      {
+        "by": "name",
+        "value": "twDetail"
+      }
+    ],
+    "strategies": [
+      {
+        "by": "id",
+        "value": "markReceived"
+      },
+      {
+        "by": "xpath",
+        "value": "//button[@id='markReceived']"
+      }
+    ]
+  },
+  "LOC_parcel_state_badge": {
+    "frames": [
+      {
+        "by": "name",
+        "value": "twWork"
+      },
+      {
+        "by": "name",
+        "value": "twDetail"
+      }
+    ],
+    "strategies": [
+      {
+        "by": "id",
+        "value": "parcelState"
+      }
+    ]
+  },
+  "LOC_back_to_arrivals": {
+    "frames": [
+      {
+        "by": "name",
+        "value": "twWork"
+      },
+      {
+        "by": "name",
+        "value": "twDetail"
+      }
+    ],
+    "strategies": [
+      {
+        "by": "id",
+        "value": "backToArrivals"
+      },
+      {
+        "by": "xpath",
+        "value": "//button[@id='backToArrivals']"
+      }
+    ]
+  }
+}

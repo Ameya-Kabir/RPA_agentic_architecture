@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html><head><title>Arrivals</title></head>
+<body>
+<h2>Arrivals</h2>
+<label for="depotSelect">Depot</label>
+<select id="depotSelect" name="depot">
+  <option value="NRTH-07">North depot</option>
+  <option value="SWLD-12">Southwold depot</option>
+</select>
+<button id="findParcels" type="button">Find parcels</button>
+<table id="arrivalsGrid">
+  <thead><tr><th>Parcel</th><th>Grower</th><th>Lot</th></tr></thead>
+  <tbody>
+    <tr><td class="parcel-ref">PCL-77310</td><td>Halvard Brenning</td><td><a data-parcel="PCL-77310" href="/depot/parcel?ref=PCL-77310&amp;sess=9f3c27aa41d05e6b">LOT-5521-KX</a></td></tr>
+    <tr><td class="parcel-ref">PCL-77324</td><td>Oriane Castell</td><td><a data-parcel="PCL-77324" href="/depot/parcel?ref=PCL-77324&amp;sess=9f3c27aa41d05e6b">LOT-5530-QM</a></td></tr>
+    <tr><td class="parcel-ref">PCL-77391</td><td>Halvard Brenning</td><td><a data-parcel="PCL-77391" href="/depot/parcel?ref=PCL-77391&amp;sess=9f3c27aa41d05e6b">LOT-5547-RT</a></td></tr>
+  </tbody>
+</table>
+<iframe id="twDetail" name="twDetail" src="/depot/parcel?ref=PCL-77310&amp;sess=9f3c27aa41d05e6b"></iframe>
+</body></html>

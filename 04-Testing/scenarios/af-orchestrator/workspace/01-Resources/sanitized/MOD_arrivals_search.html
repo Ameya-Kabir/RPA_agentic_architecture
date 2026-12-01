@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Tidewell depot console</title></head>
+<body>
+<iframe name="twNav" id="twNav" srcdoc="&lt;!DOCTYPE html&gt;
+&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;title&gt;Navigation&lt;/title&gt;&lt;/head&gt;
+&lt;body&gt;
+&lt;h4&gt;Menu&lt;/h4&gt;
+&lt;button id=&quot;navArrivals&quot; type=&quot;button&quot;&gt;Arrivals&lt;/button&gt;
+&lt;/body&gt;&lt;/html&gt;"></iframe>
+<iframe name="twWork" id="twWork" srcdoc="&lt;!DOCTYPE html&gt;
+&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;title&gt;Arrivals&lt;/title&gt;&lt;/head&gt;
+&lt;body&gt;
+&lt;h2&gt;Arrivals&lt;/h2&gt;
+&lt;label for=&quot;depotSelect&quot;&gt;Depot&lt;/label&gt;
+&lt;select id=&quot;depotSelect&quot; name=&quot;depot&quot;&gt;&lt;option value=&quot;d1&quot;&gt;sample_depot&lt;/option&gt;&lt;option value=&quot;d2&quot;&gt;sample_depot_2&lt;/option&gt;&lt;/select&gt;
+&lt;button id=&quot;findParcels&quot; type=&quot;button&quot; onclick=&quot;find()&quot;&gt;Find parcels&lt;/button&gt;
+&lt;div id=&quot;results&quot; style=&quot;display:none&quot;&gt;
+&lt;table id=&quot;arrivalsGrid&quot;&gt;
+&lt;thead&gt;&lt;tr&gt;&lt;th&gt;Parcel&lt;/th&gt;&lt;th&gt;Grower&lt;/th&gt;&lt;th&gt;Lot&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;&lt;td class=&quot;parcel-ref&quot;&gt;sample_parcel_ref&lt;/td&gt;&lt;td&gt;sample_grower&lt;/td&gt;&lt;td&gt;&lt;a data-parcel=&quot;sample_parcel_ref&quot; href=&quot;javascript:void(0)&quot;&gt;open&lt;/a&gt;&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td class=&quot;parcel-ref&quot;&gt;sample_parcel_ref_2&lt;/td&gt;&lt;td&gt;sample_grower&lt;/td&gt;&lt;td&gt;&lt;a data-parcel=&quot;sample_parcel_ref_2&quot; href=&quot;javascript:void(0)&quot;&gt;open&lt;/a&gt;&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td class=&quot;parcel-ref&quot;&gt;sample_parcel_ref_3&lt;/td&gt;&lt;td&gt;sample_grower&lt;/td&gt;&lt;td&gt;&lt;a data-parcel=&quot;sample_parcel_ref_3&quot; href=&quot;javascript:void(0)&quot;&gt;open&lt;/a&gt;&lt;/td&gt;&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;/div&gt;
+&lt;script&gt;function find(){var b=document.createElement(&quot;div&quot;);b.id=&quot;loadingBanner&quot;;b.className=&quot;loading-banner&quot;;b.textContent=&quot;Searching&quot;;document.body.appendChild(b);setTimeout(function(){b.remove();document.getElementById(&quot;results&quot;).style.display=&quot;block&quot;;},400);}&lt;/script&gt;
+&lt;/body&gt;&lt;/html&gt;"></iframe>
+</body></html>

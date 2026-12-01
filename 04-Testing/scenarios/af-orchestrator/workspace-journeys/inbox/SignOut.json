@@ -1,0 +1,18 @@
+{
+  "browser": "Google Chrome",
+  "URL": "https://labportal.example.test/worklist/home.aspx",
+  "actions": [
+    {"eventType": "Web Click", "id": "userMenu", "className": "dropdown-toggle", "tagName": "BUTTON",
+     "cssSelector": "#userMenu", "xPath": "//*[@id=\"userMenu\"]", "absXPath": "/html/body/div[1]/nav/ul/li[3]/button",
+     "name": "", "iframeIndices": "", "iframeXPath": "", "stepName": "Account", "value": "", "linkText": "",
+     "allPossibleXPaths": ["//button[@id='userMenu']", "//button[text()='Account']"]},
+    {"eventType": "Web Click", "id": "lnkSignOut", "className": "dropdown-item", "tagName": "A",
+     "cssSelector": "#lnkSignOut", "xPath": "//*[@id=\"lnkSignOut\"]", "absXPath": "/html/body/div[1]/nav/ul/li[3]/div/a[2]",
+     "name": "", "iframeIndices": "", "iframeXPath": "", "stepName": "Sign Out", "value": "", "linkText": "Sign out",
+     "allPossibleXPaths": ["//a[@id='lnkSignOut']"]},
+    {"eventType": "Web Get Value", "id": "signedOutBanner", "className": "alert alert-info", "tagName": "DIV",
+     "cssSelector": "#signedOutBanner", "xPath": "//*[@id=\"signedOutBanner\"]", "absXPath": "/html/body/div[2]/div",
+     "name": "", "iframeIndices": "", "iframeXPath": "", "stepName": "Signed out message", "value": "You have been signed out",
+     "linkText": "", "allPossibleXPaths": ["//div[@id='signedOutBanner']"]}
+  ]
+}

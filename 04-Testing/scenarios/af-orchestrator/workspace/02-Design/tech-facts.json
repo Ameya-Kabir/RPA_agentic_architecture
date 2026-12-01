@@ -1,0 +1,20 @@
+{
+  "facts": {
+    "legacy_frames": true,
+    "spa_async_shadow": false,
+    "network_multitab_download": false,
+    "mostly_non_ui": false,
+    "ae_modules_cover_half": false,
+    "must_run_on_ae_agent": false,
+    "reuses_java_codebase": false
+  },
+  "evidence": {
+    "legacy_frames": "BRD §1: the console is built from inline frames twNav, twWork and the nested twDetail; 12 of 16 locators sit in frames, 4 in the nested chain twWork > twDetail",
+    "spa_async_shadow": "Server-rendered console; no shadow DOM or client-side rendering in the captures; the only async behaviour is the loading banner",
+    "network_multitab_download": "No download, popup, new tab or network step in the step document",
+    "mostly_non_ui": "All 20 steps are UI steps",
+    "ae_modules_cover_half": "kb.domain_skills is empty and 02-Design/kb/ holds no catalog",
+    "must_run_on_ae_agent": "BRD §4: IT job scheduler on the depot automation server with Java 17 installed (a JVM deploy path)",
+    "reuses_java_codebase": "No existing code base or KB named"
+  }
+}
