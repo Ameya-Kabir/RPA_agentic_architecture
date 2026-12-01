@@ -155,7 +155,8 @@ failure naming its class only.
 - **Complete**: the module (or the run) did its job (and produced its outputs, if any).
 - **Diverted**: a graceful business end — a "nothing to do" path (an empty list, no new items), or a known business
   path that needs a person (a one-time-code prompt, more rows than `max`, a record locked by a user). A "nothing to
-  do" path is Diverted unless `design.md` classifies that branch otherwise; follow `design.md`.
+  do" path is Diverted by default, only when the owner has not decided; an owner's recorded answer or owner-sourced
+  REQ wins. `design.md` classifies each branch and cites it; follow `design.md`.
 - **Failure**: anything else (timeouts, a failed assert, an API refusal, an I/O error).
 - Messages name the module/step id and counts only (`"MOD_find_orders.S050: 4 rows, more than max_orders 3"`),
   never a value. `MainFlow` runs modules in `flow` order and stops at the first result that is not `COMPLETE`, or

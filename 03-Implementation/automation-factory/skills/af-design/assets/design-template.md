@@ -40,7 +40,8 @@ Target: **<t>** (reason: <reason>).
 ## 5. Result convention
 
 <!-- Exactly these three words. One line each: the condition, the REQ/TC it comes from, and what the run leaves
-     behind (output written or not). A business "nothing to do" outcome is Diverted. -->
+     behind (output written or not). A business "nothing to do" outcome is Diverted unless the owner decided
+     otherwise (an owner answer or owner-sourced REQ wins; cite it). -->
 
 - **Complete**:
 - **Diverted**:

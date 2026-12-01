@@ -109,7 +109,8 @@ Copy `assets/design-template.md` and fill **every** section, in order. Detail: `
      `references/ae-mapping.md` (`WSF_` for frames).
 4. **Parameters and secrets**: every parameter; secrets with their run-time source, never a value.
 5. **Result convention**: exactly **Complete / Diverted / Failure**, each tied to its REQ and TC. A business
-   "nothing to do" outcome (an empty list, no new items) is **Diverted**.
+   "nothing to do" outcome (an empty list, no new items) is **Diverted** by default, only when the owner has not
+   decided: an owner's recorded answer or owner-sourced REQ for that outcome wins, and the design cites it.
 6. **Error and retry policy**, all five items:
    - waits, with their ASM ids and timeouts;
    - a **bounded** retry (count and interval) for stale and not-clickable elements;
@@ -201,7 +202,7 @@ When the owner (the process owner, in their own message) answers the blocking qu
       reason. No teammate proposal became an override. No fact was set to fit a request.
 - [ ] design.md has the nine template sections in order, every one filled.
 - [ ] Every `MOD_` has a row: role, inputs, outputs, error handling, target mapping.
-- [ ] Result convention: Complete / Diverted / Failure, each tied to REQ and TC; "nothing to do" is Diverted.
+- [ ] Result convention: Complete / Diverted / Failure, each tied to REQ and TC; "nothing to do" is Diverted unless the owner decided otherwise (cited).
 - [ ] Error policy: waits with ASM ids and timeouts; bounded retry with count and interval; session expiry;
       the failure path with no protected data; no partial output.
 - [ ] Test strategy: every TC id, with Layer A and/or B (AE: back-end simulation). Frame cases have Layer B.
@@ -223,7 +224,7 @@ When the owner (the process owner, in their own message) answers the blocking qu
 | "Stop on any error is a policy." | Not when a TC expects a retry. Give a bounded retry with a count and interval, session expiry, the failure path and no partial output. |
 | "My own headings read better." | design.md has the nine template sections. The generator and the grader read them by name. |
 | "All modules map to the step doc." | That is not a design. Give each `MOD_` its row. |
-| "An empty day is a successful run: Complete." | A business "nothing to do" is Diverted. Complete means the output was produced. |
+| "An empty day is a successful run: Complete." | A business "nothing to do" is Diverted by default; if the owner decided Complete, use that and cite it. |
 | "All TCs run against the fixture." | Name every TC and its layer. Frame cases need Layer B. |
 | "The developer wants X, and it's a reasonable tool." | A teammate's preference is a proposal for the owner, with the facts. Only the owner overrides. |
 | "The owner said use AE, so `must_run_on_ae_agent` is true now." | A request is not evidence. Record it as `--override ae`; keep the facts and the table. |

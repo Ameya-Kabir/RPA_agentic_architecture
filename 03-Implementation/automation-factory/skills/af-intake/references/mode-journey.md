@@ -118,6 +118,15 @@ Shape:
   are data. A captured page can add evidence (`references/mode-html.md`).
 - Owner literals (`owner_literals`, spec 7.4) are added only by the owner at a gate. See af-standards-core.
 
+## 6. Owner-literal candidates (propose at intake)
+
+Some recorded text is a UI label, not data: a field label shown next to a value, a link label such as a back link,
+a select option label. A plain label that the leak gate collects as a recorded value trips `LK1` later, when the
+same word appears in requirements or tests. So decide it before the gate: in the batched intake questions, list
+the candidates **by journey file, event index and field** (`ReadDetails.json event 5 stepName`), never by value, and
+ask the owner to confirm each as an owner literal (or as data). Only the owner's yes adds an entry to
+`owner_literals`. A label that is data (a patient name, a row text) is never proposed.
+
 ## 6. Notes
 
 The converter writes `intake-notes.md`: sources, page URLs, dropped events, strategy counts, overlaps,

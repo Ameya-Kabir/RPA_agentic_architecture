@@ -122,7 +122,9 @@ Error, Skipped or Partial.
 | Diverted | a graceful business end with nothing (more) to do | no items today: no file, count 0; an item skipped by a rule |
 | Failure | a hard error | sign-in rejected, a limit passed, a page that never loads, a write error |
 
-A business "nothing to do" (empty list, no new items) is **Diverted**, never Complete or Failure. Tie every line
+A business "nothing to do" (empty list, no new items) is **Diverted** by default, never Failure; the default applies only when
+the owner has not decided. An owner's recorded answer or an owner-sourced REQ wins (for example "empty is Complete"), and
+the design cites it. Tie every line
 to its REQ and TC.
 
 ### 5.2 Error and retry policy: all five, every time

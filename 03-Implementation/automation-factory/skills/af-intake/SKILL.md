@@ -14,7 +14,8 @@ Phase 0 of the automation factory. It turns the owner's inputs into **one** draf
 **Load `af-standards-core` first.** Its rules hold here unchanged and outrank this skill:
 
 - Recorded values never leave `01-Resources/raw/`, not even in your reply.
-- Owner literals are added only by the owner.
+- Owner literals are added only by the owner. At intake you may only *propose* label-like recorded text (see
+  `references/mode-journey.md`, Owner-literal candidates).
 - `validate_contract.py` and `leak_check.py` run even when someone says to skip them.
 
 **Core principle:** the scripts' output is a draft that you **complete**. You do not stop when the converter

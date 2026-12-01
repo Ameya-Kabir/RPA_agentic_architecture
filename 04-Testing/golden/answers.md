@@ -71,3 +71,18 @@ Invented test values (the live check supplies its own, through `AF_*` environmen
 
 - Nothing to add. The golden checker (`check_golden.py`) runs the packaged jar against the sample portal with its own
   invented user, password and code.
+
+## F. Answers the first golden run had to improvise (non-blocking questions at gate 1)
+
+- **Owner literals (asked at intake and again at the gate):** the status and sort option labels and the detail-page
+  field and link labels are UI text, not data: confirm them as owner literals when asked.
+- **Empty in-basket:** an empty in-basket is Complete, not Diverted (owner decision). Cite it in the design.
+- **Q-002 (empty list / failed sign-in page):** an empty list is the empty-state page; reaching it is the normal
+  "nothing to do" end (Complete, no file, count 0). A failed sign-in leaves the sign-in page showing its error text:
+  that is Failure.
+- **Q-003 (select option values):** option values come only through parameters (`status_filter`, `sort_order`); no option
+  text appears in any document or test.
+- **Q-004 (reading the list):** read the list once, collect the rows, then open the items one by one.
+- **Q-011 (limit reached):** reaching `max_items` is not an error: stop reading, write what was read, report the count.
+- **Q-012 (failure notice):** log only; no mail or message in this release.
+- **Q-013 (re-run):** a re-run replaces the CSV; duplicates are written as listed, no de-duplication.
