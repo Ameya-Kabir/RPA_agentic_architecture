@@ -118,6 +118,46 @@ class J1Tests(LintTestBase):
         self.assertEqual(self.codes(self.lint(), "J1"), [])
 
 
+class J1PlaywrightTests(LintTestBase):
+    def test_j1_flow_imports_playwright(self):
+        self.put(MAIN + "flows/OrdersFlow.java", java(
+            "flows", "public final class OrdersFlow {\n    private Page p;\n}",
+            ["com.microsoft.playwright.Page"]))
+        fs = self.codes(self.lint(), "J1")
+        self.assertTrue(fs)
+        self.assertTrue(all(f.severity == "error" for f in fs))
+        self.assertTrue(fs[0].path.startswith(MAIN + "flows/OrdersFlow.java:"), fs[0].path)
+        self.assertIn("playwright", " ".join(f.message for f in fs).lower())
+
+    def test_j1_fully_qualified_playwright_and_page_types(self):
+        self.put(MAIN + "flows/AFlow.java", java(
+            "flows", "class AFlow {\n    com.microsoft.playwright.Locator e;\n}"))
+        self.put(MAIN + "flows/BFlow.java", java(
+            "flows", "class BFlow {\n    Locator l;\n}"))
+        self.put(MAIN + "flows/CFlow.java", java(
+            "flows", "class CFlow {\n    BrowserContext c;\n    FrameLocator f;\n}"))
+        self.put(MAIN + "flows/DFlow.java", java(
+            "flows", "class DFlow {\n    void w(Page p) { }\n}"))
+        self.put(TEST + "flows/EFlowTest.java", java(
+            "flows", "class EFlowTest {\n    BrowserFactory b;\n}"))
+        paths = {f.path.split(":")[0] for f in self.codes(self.lint(), "J1")}
+        self.assertEqual(paths, {MAIN + "flows/AFlow.java", MAIN + "flows/BFlow.java", MAIN + "flows/CFlow.java",
+                                 MAIN + "flows/DFlow.java", TEST + "flows/EFlowTest.java"})
+
+    def test_j1_page_interfaces_pages_core_and_comments_are_fine(self):
+        self.put(MAIN + "pages/playwright/PlaywrightOrdersPage.java", java(
+            "pages.playwright", "class PlaywrightOrdersPage {\n    Page p;\n    Locator l;\n}",
+            ["com.microsoft.playwright.Page", "com.microsoft.playwright.Locator"]))
+        self.put(MAIN + "core/Helper.java", java("core", "class Helper {\n    Page p;\n}",
+                                                  ["com.microsoft.playwright.Page"]))
+        self.put(MAIN + "flows/OrdersFlow.java", java(
+            "flows", "/** Never uses com.microsoft.playwright.Page directly. */\nclass OrdersFlow {\n"
+                     "    String s = \"com.microsoft.playwright\"; // Page lives in pages\n"
+                     "    OrdersPage page;\n    SignInPage signIn;\n    Result r;\n}",
+            ["com.acme.demo.core.Result", "com.acme.demo.pages.OrdersPage", "com.acme.demo.pages.SignInPage"]))
+        self.assertEqual(self.codes(self.lint(), "J1"), [])
+
+
 class J2Tests(LintTestBase):
     def test_j2_selector_like_literals(self):
         self.put(MAIN + "pages/selenium/SeleniumOrdersPage.java", java("pages.selenium", "\n".join([
@@ -192,6 +232,31 @@ class J3Tests(LintTestBase):
                      "    Object w = new WebDriverWait(null, null);\n    void waiter(int x) { }\n}"))
         self.put(TEST + "flows/OrdersFlowTest.java", java(
             "flows", "class OrdersFlowTest {\n    void tc001_x() throws Exception { Thread.sleep(1); }\n}"))
+        self.assertEqual(self.codes(self.lint(), "J3"), [])
+
+    def test_j3_playwright_wait_for_timeout_is_a_sleep(self):
+        self.app()
+        self.put(MAIN + "flows/OrdersFlow.java", java(
+            "flows", "class OrdersFlow {\n    void a(Object page) { page.waitForTimeout(500); }\n}"))
+        self.put(MAIN + "pages/playwright/PlaywrightOrdersPage.java", java(
+            "pages.playwright", "class PlaywrightOrdersPage {\n    void a() { page\n        .waitForTimeout(100); }\n}"))
+        self.put(MAIN + "core/Other.java", java(
+            "core", "class Other {\n    void a() { page.waitForTimeout(1); }\n}"))
+        fs = self.codes(self.lint(), "J3")
+        self.assertEqual(sorted(f.path.split(":")[0] for f in fs),
+                         [MAIN + "core/Other.java", MAIN + "flows/OrdersFlow.java",
+                          MAIN + "pages/playwright/PlaywrightOrdersPage.java"])
+        self.assertTrue(all("waitForTimeout" in f.message for f in fs), [f.message for f in fs])
+
+    def test_j3_wait_for_timeout_retry_exempt_comments_strings_other_waits_fine(self):
+        self.app()
+        self.put(MAIN + "core/Retry.java", java(
+            "core", "class Retry {\n    void p(Object page) { page.waitForTimeout(10); }\n}"))
+        self.put(MAIN + "flows/OrdersFlow.java", java(
+            "flows", "class OrdersFlow {\n    // never page.waitForTimeout(1)\n    String s = \"waitForTimeout(1)\";\n"
+                     "    void a(Object page) { page.waitForSelector(\"x\"); page.waitForLoadState(); }\n}"))
+        self.put(TEST + "flows/OrdersFlowTest.java", java(
+            "flows", "class OrdersFlowTest {\n    void tc001_x(Object p) { p.waitForTimeout(1); }\n}"))
         self.assertEqual(self.codes(self.lint(), "J3"), [])
 
     def test_j3_retry_name_elsewhere_not_exempt(self):
@@ -345,6 +410,12 @@ class ProjectTests(LintTestBase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(r.stdout.strip(), "")
         self.assertEqual(java_lint.lint(out, self.write_stepdoc(one_word_stepdoc())), [])
+
+    def test_clean_playwright_project_passes(self):
+        out = os.path.join(self.tmp.name, "[y] fresh", "demo-pw")
+        scaffold_java.scaffold(out, "com.acme", "demo-pw", "com.acme.demo", flavor="playwright")
+        self.assertEqual(java_lint.lint(out), [])
+        self.assertEqual(java_lint.lint(out, self.write_stepdoc()), [])
 
     def test_missing_source_folder_is_j0(self):
         fs = java_lint.lint(os.path.join(self.tmp.name, "nowhere"))

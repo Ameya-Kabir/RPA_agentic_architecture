@@ -20,12 +20,18 @@ import scaffold_java  # noqa: E402
 SCRIPT = os.path.join(SCRIPTS, "scaffold_java.py")
 TEMPLATE = os.path.join(SKILL, "assets", "maven-template")
 DEFAULTS = os.path.join(SKILL, "references", "java-defaults.json")
+PW_DEFAULTS = os.path.join(SKILL, "..", "af-gen-playwright", "references", "playwright-defaults.json")
 POM_NS = {"m": "http://maven.apache.org/POM/4.0.0"}
 TOKENS = ("__GROUP_ID__", "__ARTIFACT_ID__", "__BASE_PACKAGE__", "__base__", "__V_", "AF:DEPENDENCIES")
 
 
 def defaults():
     with open(DEFAULTS, encoding="utf-8-sig") as f:
+        return json.load(f)
+
+
+def playwright_defaults():
+    with open(PW_DEFAULTS, encoding="utf-8-sig") as f:
         return json.load(f)
 
 
@@ -132,11 +138,49 @@ class ScaffoldTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(self.out, "pom.xml")))
         self.assertIn("pom.xml", r.stdout)
 
-    def test_playwright_flavor_requires_defaults_file(self):
-        with self.assertRaises(ValueError) as cm:
-            self.make(flavor="playwright")
-        self.assertIn("playwright-defaults.json", str(cm.exception))
-        self.assertFalse(os.path.exists(self.out))
+    def test_playwright_flavor_reads_its_own_defaults_file(self):
+        # the pinned versions come from af-gen-playwright/references/playwright-defaults.json
+        pw = playwright_defaults()
+        sel = defaults()
+        for key in sel:
+            if key != "selenium":
+                self.assertEqual(pw.get(key), sel[key], "playwright-defaults.json must repeat %s" % key)
+        self.assertRegex(pw["playwright"], r"^1\.\d+\.\d+$")
+        self.assertNotIn("selenium", pw)
+        self.make(flavor="playwright")
+        pom = ET.fromstring(read(os.path.join(self.out, "pom.xml")))
+        deps = {e.find("m:artifactId", POM_NS).text: e.find("m:version", POM_NS)
+                for e in pom.findall("m:dependencies/m:dependency", POM_NS)}
+        self.assertEqual(deps["playwright"].text, pw["playwright"])
+        for art in ("selenium-chrome-driver", "selenium-support"):
+            self.assertNotIn(art, deps)
+
+    def test_playwright_overlay_files_and_tokens(self):
+        files = self.make(flavor="playwright")
+        self.assertEqual(sorted(files), walk(self.out))
+        base = os.path.join(self.out, "src", "main", "java", "com", "acme", "demo")
+        for rel in ("App.java", "config/AppConfig.java", "core/Result.java", "core/Retry.java",
+                    "core/LocatorSpec.java", "core/Locators.java", "core/Waits.java", "core/BrowserFactory.java"):
+            self.assertTrue(os.path.isfile(os.path.join(base, rel)), rel)
+        self.assertFalse(os.path.exists(os.path.join(base, "core", "DriverFactory.java")))
+        test_base = os.path.join(self.out, "src", "test", "java", "com", "acme", "demo", "core")
+        for rel in ("ResultTest.java", "RetryTest.java", "LocatorsFixtureTest.java", "LocatorsParamTest.java"):
+            self.assertTrue(os.path.isfile(os.path.join(test_base, rel)), rel)
+        self.assertTrue(os.path.isfile(os.path.join(self.out, "src", "test", "resources", "fixtures",
+                                                    "template-fixture.html")))
+        for rel in files:
+            text = read(os.path.join(self.out, rel))
+            for tok in TOKENS:
+                self.assertNotIn(tok, text, "%s in %s" % (tok, rel))
+            self.assertNotIn("org.openqa.selenium", text, rel)
+        self.assertFalse(os.path.exists(os.path.join(self.out, "pom-dependencies.xml")))
+
+    def test_playwright_cli_flavor(self):
+        r = subprocess.run([sys.executable, "-I", "-B", SCRIPT, self.out, "--group", "com.acme",
+                            "--artifact", "demo-bot", "--package", "com.acme.demo", "--flavor", "playwright"],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("core/BrowserFactory.java", r.stdout)
 
     def test_wrapper_files_present_and_executable_bit_kept(self):
         self.make()
@@ -175,8 +219,10 @@ class ParamContractTests(unittest.TestCase):
     SAMPLES = ("${order_ref}", "${a1}", "${portal_credentials.username}", "${x.y_2}", "${Order_ref}", "${order-ref}",
                "${a.b.c}", "${1st}", "${}", "${ order_ref}", "${a.}", "${a.B}", "${_a}")
 
+    FLAVOR = "selenium"
+
     def java_name_re(self):
-        src = read(os.path.join(TEMPLATE, "selenium", "src", "main", "java", "__base__", "core", "Locators.java"))
+        src = read(os.path.join(TEMPLATE, self.FLAVOR, "src", "main", "java", "__base__", "core", "Locators.java"))
         m = re.search(r'String NAME = "((?:[^"\\]|\\.)*)";', src)
         self.assertIsNotNone(m, "Locators.NAME not found")
         return re.compile(r"\$\{(" + m.group(1).replace("\\\\", "\\") + r")\}")
@@ -187,6 +233,12 @@ class ParamContractTests(unittest.TestCase):
             self.assertEqual(bool(java.fullmatch(s)), bool(afcore.PARAM_RE.fullmatch(s)), s)
         self.assertTrue(java.fullmatch("${portal_credentials.username}"))
         self.assertFalse(java.fullmatch("${Order_ref}"))
+
+
+class PlaywrightParamContractTests(ParamContractTests):
+    """The Playwright Locators.java agrees with afcore.PARAM_RE exactly as the Selenium one does."""
+
+    FLAVOR = "playwright"
 
 
 def maven_gate(test):
@@ -232,6 +284,30 @@ class MavenTests(unittest.TestCase):
                     print("SKIPPED %s.%s: %s" % (name, case, reason), file=sys.stderr)
                 if require and name.endswith("LocatorsFixtureTest"):
                     self.assertEqual(skipped, [], "AF_REQUIRE_MAVEN=1: Layer B self-tests must run, not skip")
+
+    def test_playwright_scaffold_builds(self):
+        require = maven_gate(self)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            out = os.path.join(tmp, "[x] ws", "demo-pw")
+            scaffold_java.scaffold(out, "com.acme", "demo-pw", "com.acme.demo", flavor="playwright")
+            r = run_maven(out, "-q", "-B", "test")
+            self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-4000:])
+            reports = os.path.join(out, "target", "surefire-reports")
+            for name in SUITES:
+                path = os.path.join(reports, "TEST-com.acme.demo.%s.xml" % name)
+                self.assertTrue(os.path.isfile(path), name)
+                suite = ET.parse(path).getroot()
+                self.assertGreater(int(suite.get("tests")), 0, name)
+                self.assertEqual((suite.get("failures"), suite.get("errors")), ("0", "0"), name)
+                skipped = [(c.get("name"), s.get("message") or "")
+                           for c in suite.iter("testcase") for s in c.findall("skipped")]
+                for case, reason in skipped:
+                    print("SKIPPED %s.%s: %s" % (name, case, reason), file=sys.stderr)
+                if require and name.endswith("LocatorsFixtureTest"):
+                    self.assertEqual(skipped, [], "AF_REQUIRE_MAVEN=1: Layer B self-tests must run, not skip")
+            suite = ET.parse(os.path.join(reports, "TEST-com.acme.demo.core.LocatorsFixtureTest.xml")).getroot()
+            self.assertEqual(sum(1 for c in suite.iter("testcase") if c.get("name", "").startswith("tc000_")),
+                             int(suite.get("tests")))
 
     @unittest.skipUnless(os.name == "nt", "mvnw.cmd is the Windows wrapper")
     def test_wrapper_cmd_runs_in_bracket_path(self):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Lint a generated Java/Selenium project against references/java-selenium-standards.md (stdlib only).
+"""Lint a generated Java/Selenium or Java/Playwright project against references/java-selenium-standards.md (stdlib only).
 
 Usage: python -I -B java_lint.py <project_dir> [--stepdoc <step-document.json>]
 
@@ -8,13 +8,15 @@ char literals are masked before code is matched, so a word in a comment or a mes
 A package folder named `flows` or `pages` (at any depth below src/{main,test}/java) marks flow or page code.
 
   J0 error  project or step document unreadable (nothing else is checked)
-  J1 error  flow code (main or test flows/) uses Selenium: any org.openqa.selenium reference, or the
-            WebDriver-bound classes WebDriver, WebElement, Locators, Waits, DriverFactory
+  J1 error  flow code (main or test flows/) uses the browser library: any org.openqa.selenium or
+            com.microsoft.playwright reference, or the browser-bound classes WebDriver, WebElement, Locators,
+            Waits, DriverFactory (Selenium) and Page, Locator, FrameLocator, BrowserContext, BrowserFactory
+            (Playwright)
   J2 error  main flows/ or pages/ code holds a selector: a string literal with `//` (not `://`), `[@`, `css=`,
             `xpath=` or a CSS `#id`; or a By.id/name/xpath/cssSelector/className/linkText/partialLinkText call
             (By.tagName for the cells of a row found through Locators is allowed)
   J3 error  a pause in main sources: Thread.sleep, TimeUnit.X.sleep, any sleep(...), LockSupport.park*,
-            Object.wait(timeout). Exactly <base>/core/Retry.java is exempt, <base> being the package folder
+            Object.wait(timeout), Playwright's waitForTimeout(...). Exactly <base>/core/Retry.java is exempt, <base> being the package folder
             that holds App.java (no App.java: nothing is exempt)
   J4 warn   main flows/ file over 300 lines or pages/ file over 400 lines; error over 1.5x (450 / 600)
   J5 error  a logging call (LOG/log/logger/... .trace|debug|info|warn|error|log, System.out/err.print*) whose
@@ -46,8 +48,9 @@ PAGE_LIMIT = 400
 HARD_FACTOR = 1.5
 
 SELENIUM_RE = re.compile(r"\borg\s*\.\s*openqa\s*\.\s*selenium\b")
-DRIVER_CLASS_RE = re.compile(r"(?<![\w$.])(?:[\w$]+\s*\.\s*)*(WebDriver|WebElement|Locators|Waits|DriverFactory)\b"
-                             r"(?![\w$])")
+PLAYWRIGHT_RE = re.compile(r"\bcom\s*\.\s*microsoft\s*\.\s*playwright\b")
+DRIVER_CLASS_RE = re.compile(r"(?<![\w$.])(?:[\w$]+\s*\.\s*)*(WebDriver|WebElement|Locators|Waits|DriverFactory"
+                             r"|Page|Locator|FrameLocator|BrowserContext|BrowserFactory)\b(?![\w$])")
 BY_CALL_RE = re.compile(r"\bBy\s*\.\s*(id|name|xpath|cssSelector|className|linkText|partialLinkText)\s*\(")
 SELECTOR_RES = (
     ("an XPath '//'", re.compile(r"(?<!:)//")),
@@ -58,6 +61,7 @@ SELECTOR_RES = (
 )
 PAUSE_RES = (
     ("Thread.sleep / sleep(...)", re.compile(r"\bsleep\s*\(")),
+    ("Playwright waitForTimeout(...)", re.compile(r"\bwaitForTimeout\s*\(")),
     ("LockSupport.park*", re.compile(r"\bpark(?:Nanos|Until)?\s*\(")),
     ("Object.wait(timeout)", re.compile(r"\bwait\s*\(\s*[^)\s]")),
 )
@@ -174,8 +178,12 @@ def check_j1(src):
     for m in SELENIUM_RE.finditer(src.code):
         out.append(Finding("J1", "error", src.where(m.start()),
                            "flow code references org.openqa.selenium; Selenium belongs in pages/selenium"))
+    for m in PLAYWRIGHT_RE.finditer(src.code):
+        out.append(Finding("J1", "error", src.where(m.start()),
+                           "flow code references com.microsoft.playwright; Playwright belongs in pages/playwright"))
     for m in DRIVER_CLASS_RE.finditer(src.code):
-        if SELENIUM_RE.search(src.code[m.start():m.end()]):
+        span = src.code[m.start():m.end()]
+        if SELENIUM_RE.search(span) or PLAYWRIGHT_RE.search(span):
             continue
         out.append(Finding("J1", "error", src.where(m.start(1)),
                            "flow code uses %s; flows call page interfaces only" % m.group(1)))

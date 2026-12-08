@@ -11,9 +11,11 @@ replaces the common file at the same path). Tokens:
   <!-- AF:DEPENDENCIES -->                         its line in pom.xml is replaced by the overlay's
                                                    pom-dependencies.xml (which is not copied itself).
   __V_<KEY>__                                      in file contents: the value of <key> in
-                                                   references/<flavor>-defaults.json (java-defaults.json for
-                                                   selenium), key upper-cased: __V_SELENIUM__, __V_JAVA_RELEASE__,
-                                                   __V_MAVEN__, __V_MAVEN_SHA256__, ...
+                                                   the flavor's defaults file, key upper-cased: selenium reads
+                                                   references/java-defaults.json (__V_SELENIUM__), playwright
+                                                   ../af-gen-playwright/references/playwright-defaults.json
+                                                   (__V_PLAYWRIGHT__); both hold __V_JAVA_RELEASE__, __V_MAVEN__,
+                                                   __V_MAVEN_SHA256__, ...
 
 An unknown __V_ key or any token left over is an error. Apart from tokens the bytes are copied unchanged, and file
 modes are kept; mvnw is set to 0755. Everything is built in memory first, so a refused run writes nothing. `out`
@@ -30,8 +32,11 @@ sys.path.insert(0, os.path.join(SKILL, "..", "af-standards-core", "scripts"))
 import afcore  # noqa: E402
 
 TEMPLATE = os.path.join(SKILL, "assets", "maven-template")
-REFERENCES = os.path.join(SKILL, "references")
-FLAVORS = {"selenium": "java-defaults.json", "playwright": "playwright-defaults.json"}
+# flavor -> defaults file; the Playwright pack owns its pins (the Selenium pack must not know its versions)
+FLAVORS = {
+    "selenium": os.path.join(SKILL, "references", "java-defaults.json"),
+    "playwright": os.path.join(SKILL, "..", "af-gen-playwright", "references", "playwright-defaults.json"),
+}
 DEPS_FILE = "pom-dependencies.xml"
 DEPS_MARKER_RE = re.compile(r"^[ \t]*<!-- AF:DEPENDENCIES -->[ \t]*\r?\n", re.M)
 VERSION_RE = re.compile(r"__V_([A-Z0-9_]+)__")
@@ -61,15 +66,16 @@ def _check_args(group_id, artifact_id, base_package, flavor):
 
 
 def _load_versions(flavor):
-    path = os.path.join(REFERENCES, FLAVORS[flavor])
+    path = os.path.normpath(FLAVORS[flavor])
+    shown = os.path.basename(path)
     if not os.path.isfile(path):
-        raise ValueError("flavor %s needs references/%s, which does not exist yet" % (flavor, FLAVORS[flavor]))
+        raise ValueError("flavor %s needs %s, which does not exist" % (flavor, shown))
     overlay = os.path.join(TEMPLATE, flavor)
     if not os.path.isdir(overlay):
         raise ValueError("flavor %s has no template overlay assets/maven-template/%s" % (flavor, flavor))
     data = afcore.load_json(path)
     if not isinstance(data, dict):
-        raise ValueError("references/%s must hold a JSON object" % FLAVORS[flavor])
+        raise ValueError("%s must hold a JSON object" % shown)
     return {str(k).upper(): str(v) for k, v in data.items()}
 
 
@@ -113,8 +119,8 @@ def scaffold(out_dir, group_id, artifact_id, base_package, flavor="selenium"):
 
     def version(m):
         if m.group(1) not in versions:
-            raise ValueError("token %s has no key %r in references/%s"
-                             % (m.group(0), m.group(1).lower(), FLAVORS[flavor]))
+            raise ValueError("token %s has no key %r in %s"
+                             % (m.group(0), m.group(1).lower(), os.path.basename(FLAVORS[flavor])))
         return versions[m.group(1)]
 
     pkg_path = base_package.replace(".", "/")
