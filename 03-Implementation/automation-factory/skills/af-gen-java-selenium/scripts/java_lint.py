@@ -14,7 +14,8 @@ A package folder named `flows` or `pages` (at any depth below src/{main,test}/ja
             (Playwright)
   J2 error  main flows/ or pages/ code holds a selector: a string literal with `//` (not `://`), `[@`, `css=`,
             `xpath=` or a CSS `#id`; or a By.id/name/xpath/cssSelector/className/linkText/partialLinkText call
-            (By.tagName for the cells of a row found through Locators is allowed)
+            (By.tagName for the cells of a row found through Locators is allowed); or a Playwright
+            .locator(...), .frameLocator(...) or .getBy...(...) call (only row.locator("td"|"th"|"tr") is allowed)
   J3 error  a pause in main sources: Thread.sleep, TimeUnit.X.sleep, any sleep(...), LockSupport.park*,
             Object.wait(timeout), Playwright's waitForTimeout(...). Exactly <base>/core/Retry.java is exempt, <base> being the package folder
             that holds App.java (no App.java: nothing is exempt)
@@ -52,6 +53,8 @@ PLAYWRIGHT_RE = re.compile(r"\bcom\s*\.\s*microsoft\s*\.\s*playwright\b")
 DRIVER_CLASS_RE = re.compile(r"(?<![\w$.])(?:[\w$]+\s*\.\s*)*(WebDriver|WebElement|Locators|Waits|DriverFactory"
                              r"|Page|Locator|FrameLocator|BrowserContext|BrowserFactory)\b(?![\w$])")
 BY_CALL_RE = re.compile(r"\bBy\s*\.\s*(id|name|xpath|cssSelector|className|linkText|partialLinkText)\s*\(")
+PW_SELECTOR_CALL_RE = re.compile(r"\.\s*(locator|frameLocator|getBy\w+)\s*\(")
+ROW_STRUCTURE = ("td", "th", "tr")  # row.locator("td"): structure of a row found through Locators, not a selector
 SELECTOR_RES = (
     ("an XPath '//'", re.compile(r"(?<!:)//")),
     ("an XPath '[@'", re.compile(r"\[@")),
@@ -203,6 +206,18 @@ def check_j2(src):
         out.append(Finding("J2", "error", src.where(m.start()),
                            "By.%s(...) builds a selector in code; add a locator to the step document and use "
                            "Locators/Waits" % m.group(1)))
+    literal_at = dict(src.literals)
+    for m in PW_SELECTOR_CALL_RE.finditer(src.code):
+        pos = m.end()
+        while pos < len(src.code) and src.code[pos].isspace():
+            pos += 1
+        content = literal_at.get(pos)
+        if m.group(1) == "locator" and content is not None and content.strip() in ROW_STRUCTURE \
+                and src.code[pos + len(content) + 2:].lstrip().startswith(")"):
+            continue
+        out.append(Finding("J2", "error", src.where(m.start()),
+                           ".%s(...) builds a selector in code; add a locator to the step document and use "
+                           "Locators/Waits (only row.locator(\"td\"|\"th\"|\"tr\") is allowed)" % m.group(1)))
     return out
 
 

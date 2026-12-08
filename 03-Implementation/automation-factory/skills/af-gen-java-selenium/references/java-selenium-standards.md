@@ -190,7 +190,7 @@ Run it after every generation pass; exit 0 clean, 1 any error, 2 warnings only. 
 |---|---|---|---|
 | `J0` | error | project has no `src/main/java`, or the step document cannot be read | point at the Maven project; fix the path |
 | `J1` | error | flow code (main or test `flows/`) uses Selenium or `WebDriver`/`WebElement`/`Locators`/`Waits`/`DriverFactory` | move the code into a page method |
-| `J2` | error | selector-like literal or `By.<selector>(...)` in main `pages/` or `flows/` | add/fix the locator in the step document, use its id |
+| `J2` | error | selector-like literal, `By.<selector>(...)` or (Playwright) `.locator(...)` / `.getBy…(...)` in main `pages/` or `flows/` | add/fix the locator in the step document, use its id |
 | `J3` | error | `sleep`, `LockSupport.park*` or `Object.wait(timeout)` in main sources (not `<base>/core/Retry.java`) | wait on a condition with `Waits` / `FluentWait` |
 | `J4` | warn / error | flow file > 300 lines / page file > 400 lines; error above 450 / 600 | split (section 3) |
 | `J5` | error | logging call passes `secret(...)`, or (with `--stepdoc`) names a secret parameter or `get_value` output | log the step id or a count instead |

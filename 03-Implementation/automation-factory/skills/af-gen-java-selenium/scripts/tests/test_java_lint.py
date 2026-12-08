@@ -188,6 +188,35 @@ class J2Tests(LintTestBase):
         fs = self.codes(self.lint(), "J2")
         self.assertEqual(len(fs), 2, fs)
 
+    def test_j2_playwright_selector_calls_in_pages_and_flows(self):
+        self.put(MAIN + "pages/playwright/PlaywrightOrdersPage.java", java("pages.playwright", "\n".join([
+            "class PlaywrightOrdersPage {",
+            '    Object a = page.locator("button.save");',
+            '    Object b = page .getByRole(AriaRole.BUTTON);',
+            '    Object c = page.getByText("Save");',
+            '    Object d = page.frameLocator("iframe.main");',
+            '    Object e = row.locator(CELL);',
+            '    Object f = page.getByLabel("User");',
+            "}"])))
+        fs = self.codes(self.lint(), "J2")
+        self.assertEqual(len(fs), 6, fs)
+        out = "\n".join(f.message for f in fs)
+        for value in ("button.save", "iframe.main", "Save"):
+            self.assertNotIn(value, out, "the literal itself must never be printed")
+        self.put(MAIN + "flows/OrdersFlow.java", java("flows", 'class OrdersFlow {\n    Object a = p.locator("x");\n}'))
+        self.assertEqual(len(self.codes(self.lint(), "J2")), 7)
+
+    def test_j2_playwright_row_structure_and_core_are_fine(self):
+        self.put(MAIN + "pages/playwright/PlaywrightOrdersPage.java", java("pages.playwright", "\n".join([
+            "class PlaywrightOrdersPage {",
+            '    Object cells = row.locator("td");',
+            '    Object heads = row.locator("th").allInnerTexts();',
+            '    Object tr = table.locator( "tr" );',
+            '    Object found = locators.find(page, "LOC_status");',
+            "}"])))
+        self.put(MAIN + "core/Helper.java", java("core", 'class Helper {\n    Object x = p.locator("button.save");\n}'))
+        self.assertEqual(self.codes(self.lint(), "J2"), [])
+
     def test_j2_plain_strings_comments_and_core_are_fine(self):
         self.put(MAIN + "flows/OrdersFlow.java", java("flows", "\n".join([
             "class OrdersFlow {",
@@ -532,10 +561,62 @@ class DocsTests(unittest.TestCase):
             terms |= scenario_terms(design)
         terms -= SPEC_EXAMPLE_NAMES
         text = ref("java-selenium-standards.md") + ref("generation-method.md") + skill_md()
+        text += pw_ref("playwright-standards.md") + pw_skill_md()
         # whole tokens: a scenario value inside a longer identifier (enterPassword) is not that value
         hits = [t for t in terms if len(t) >= 4
                 and re.search(r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])" % re.escape(t), text)]
         self.assertEqual(sorted(hits), [])
+
+
+PW_SKILL = os.path.join(SKILL, "..", "af-gen-playwright")
+
+
+def pw_ref(name):
+    with open(os.path.join(PW_SKILL, "references", name), encoding="utf-8") as f:
+        return f.read()
+
+
+def pw_skill_md():
+    with open(os.path.join(PW_SKILL, "SKILL.md"), encoding="utf-8") as f:
+        return f.read()
+
+
+class PlaywrightDocsTests(unittest.TestCase):
+    def test_skill_md_is_lean_and_routes(self):
+        text = pw_skill_md()
+        self.assertLessEqual(len(text.splitlines()), 250)
+        self.assertTrue(text.startswith("---\nname: af-gen-playwright\n"), "frontmatter name")
+        for needle in ("references/playwright-standards.md", "af-gen-java-selenium/SKILL.md",
+                       "af-gen-java-selenium/references/java-selenium-standards.md", "generation-method.md",
+                       "--flavor playwright", "03-Implementation/playwright", "playwright-defaults.json",
+                       "af-standards-core", "AF_BROWSER_CHANNEL", "AppConfig.secret", "waitForTimeout",
+                       "Diverted", "owner's recorded answer", "238 MB", "not run"):
+            self.assertIn(needle, text)
+        for verb in ("advance", "approve", "target", "iterate"):  # phase discipline is stated
+            self.assertIn(verb, text)
+        self.assertIn("even when the owner asks", text)
+
+    def test_skill_name_matches_orchestrator_routing(self):
+        orch = os.path.join(SKILL, "..", "af-orchestrator")
+        for rel in ("SKILL.md", os.path.join("references", "phases.md")):
+            with open(os.path.join(orch, rel), encoding="utf-8") as f:
+                self.assertIn("af-gen-playwright", f.read(), rel)
+
+    def test_standards_state_the_differences(self):
+        text = pw_ref("playwright-standards.md")
+        for needle in ("pages/playwright/Playwright<Module>Page", "BrowserFactory", "com.microsoft.playwright",
+                       "waitForTimeout", "frameLocator", "count() > 0", "Locators.NotFound", "Locators.Closed",
+                       "TimeoutError", "Assumptions.abort", "AF_BROWSER_CHANNEL", "--flavor playwright",
+                       "../../af-gen-java-selenium/references/java-selenium-standards.md"):
+            self.assertIn(needle, text)
+        for code in ("J1", "J2", "J3"):
+            self.assertRegex(text, r"\| `%s` \|" % code)
+        for family in "ABCDE":
+            self.assertRegex(text, r"\n### %s\. " % family)
+
+    def test_defaults_file_is_the_scaffolders_source(self):
+        with open(os.path.join(PW_SKILL, "references", "playwright-defaults.json"), encoding="utf-8-sig") as f:
+            self.assertRegex(json.load(f)["playwright"], r"^1\.\d+\.\d+$")
 
 
 if __name__ == "__main__":
