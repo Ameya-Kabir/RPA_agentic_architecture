@@ -42,6 +42,7 @@ class Base(unittest.TestCase):
         self.run = os.path.join(self.tmp, "run-test")
         for d in ("01-Resources", "02-Design", "03-Implementation"):
             shutil.copytree(os.path.join(SRC, d), os.path.join(self.run, d))
+        shutil.copyfile(os.path.join(SRC, "af-state.json"), os.path.join(self.run, "af-state.json"))
         write_json(os.path.join(self.run, "01-Resources", "raw", "j.json"),
                    {"actions": [{"eventType": "Web Set Value", "tagName": "INPUT", "id": "u",
                                  "value": SECRET_VALUE}]})
@@ -126,6 +127,64 @@ class GoldenChecks(Base):
     def test_g5_no_java_project(self):
         shutil.rmtree(self.path("03-Implementation"))
         self.assertIn("G5", codes(self.check()))
+
+    # -- G5 follows the run's target (af-state.json) to its project folder
+
+    def set_target(self, target):
+        state = read_json(self.path("af-state.json"))
+        if target is None:
+            state.pop("target", None)
+        else:
+            state["target"] = target
+        write_json(self.path("af-state.json"), state)
+
+    def as_playwright(self):
+        os.rename(self.path("03-Implementation/java-selenium"), self.path("03-Implementation/playwright"))
+        self.set_target("playwright")
+
+    def test_g5_playwright_target_lints_the_playwright_folder(self):
+        self.as_playwright()
+        self.assertEqual(codes(self.check()), [])
+
+    def test_g5_playwright_lint_error_names_the_playwright_folder(self):
+        self.as_playwright()
+        flow = self.path("03-Implementation/playwright/src/main/java/com/example/seedbank/flows/MainFlow.java")
+        with open(flow, "a", encoding="utf-8") as f:
+            f.write("\nclass Pause { void p(Object page) { page.waitForTimeout(5); } }\n")
+        found = self.check()
+        self.assertEqual(codes(found), ["G5"])
+        self.assertEqual(found[0].path, "03-Implementation/playwright")
+        self.assertIn("J3", found[0].message)
+
+    def test_g5_playwright_target_does_not_fall_back_to_the_selenium_folder(self):
+        self.set_target("playwright")           # the project is still under java-selenium
+        found = [f for f in self.check() if f.code == "G5"]
+        self.assertEqual([f.path for f in found], ["03-Implementation/playwright"])
+
+    def test_g5_selenium_target_ignores_a_playwright_folder(self):
+        shutil.copytree(self.path("03-Implementation/java-selenium"), self.path("03-Implementation/playwright"))
+        flow = self.path("03-Implementation/playwright/src/main/java/com/example/seedbank/flows/MainFlow.java")
+        with open(flow, "a", encoding="utf-8") as f:
+            f.write("\nclass Pause { void p() throws Exception { Thread.sleep(5); } }\n")
+        self.assertNotIn("G5", codes(self.check()))
+
+    def test_g5_unknown_or_missing_target_is_a_finding_not_a_crash(self):
+        for target in ("cobol", "ae", None, 7):
+            self.set_target(target)
+            found = [f for f in self.check() if f.code == "G5"]
+            self.assertEqual(len(found), 1, target)
+            self.assertEqual(found[0].severity, "error")
+            self.assertEqual(found[0].path, "af-state.json")
+            self.assertIn("target", found[0].message)
+            if isinstance(target, str):
+                self.assertIn(target, found[0].message)
+
+    def test_g5_missing_or_unreadable_state_is_a_finding(self):
+        os.remove(self.path("af-state.json"))
+        self.assertIn("G5", codes(self.check()))
+        self.write("af-state.json", "{ not json")
+        found = [f for f in self.check() if f.code == "G5"]
+        self.assertEqual(len(found), 1)
 
     def test_g6_no_final_report(self):
         os.remove(self.path("05-Final_Solution/final-report.md"))

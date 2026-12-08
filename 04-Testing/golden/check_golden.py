@@ -10,7 +10,9 @@ afcore findings, all errors, printed in the house format (exit 0 clean, 1 any fi
   G2  trace_check reports anything (codes only)
   G3  leak_check reports anything, LK2 included (codes only; a golden run always has journeys in raw/)
   G4  the latest 04-Testing/iteration-N/results.json is missing, invalid or its verdict is not PASS
-  G5  java_lint reports an error for 03-Implementation/java-selenium
+  G5  java_lint reports an error for the Java project of the run's target (af-state.json "target": java-selenium ->
+      03-Implementation/java-selenium, playwright -> 03-Implementation/playwright); a missing or unreadable
+      af-state.json, or a target without a Java project (ae, unknown), is a G5 finding naming the target
   G6  05-Final_Solution/final-report.md missing
   G7  live run failed: the packaged jar, run against sample-portal/ served by `python -m http.server` on a free
       port, with invented credentials and code in AF_* environment variables, must exit 0 and write the three
@@ -44,7 +46,8 @@ from afcore import Finding  # noqa: E402
 
 PORTAL = os.path.join(HERE, "sample-portal")
 STEPDOC = "02-Design/step-document.json"
-JAVA_PROJECT = "03-Implementation/java-selenium"
+STATE = "af-state.json"
+JAVA_PROJECTS = {"java-selenium": "03-Implementation/java-selenium", "playwright": "03-Implementation/playwright"}
 FINAL_DIR = "05-Final_Solution"
 PATIENTS = ("Test Patient Alpha", "Test Patient Bravo", "Test Patient Charlie")
 # Invented test values; the sample portal accepts any non-empty user, password and code.
@@ -120,16 +123,33 @@ def check_g4(root):
     return []
 
 
+def java_project(root):
+    """(relative project folder, None) for the run's target, or (None, finding) when the state names no Java target."""
+    try:
+        state = afcore.load_json(_p(root, STATE))
+    except (OSError, ValueError):
+        return None, _err("G5", STATE, "af-state.json is missing or unreadable; the run's target is unknown")
+    target = state.get("target") if isinstance(state, dict) else None
+    if not isinstance(target, str) or target not in JAVA_PROJECTS:
+        shown = target if isinstance(target, str) else "missing"
+        return None, _err("G5", STATE, "target %s has no Java project to lint (expected one of: %s)"
+                          % (shown, ", ".join(sorted(JAVA_PROJECTS))))
+    return JAVA_PROJECTS[target], None
+
+
 def check_g5(root):
-    proj = _p(root, JAVA_PROJECT)
+    folder, problem = java_project(root)
+    if problem:
+        return [problem]
+    proj = _p(root, folder)
     if not os.path.isdir(_p(proj, "src/main/java")):
-        return [_err("G5", JAVA_PROJECT, "no Java project (src/main/java)")]
+        return [_err("G5", folder, "no Java project (src/main/java)")]
     try:
         found = java_lint.lint(os.path.abspath(proj), os.path.abspath(_p(root, STEPDOC)))
     except OSError:
-        return [_err("G5", JAVA_PROJECT, "java_lint could not read the project")]
+        return [_err("G5", folder, "java_lint could not read the project")]
     bad = [f for f in found if f.severity == "error"]
-    return [_err("G5", JAVA_PROJECT, "java_lint reported " + _codes_summary(bad))] if bad else []
+    return [_err("G5", folder, "java_lint reported " + _codes_summary(bad))] if bad else []
 
 
 def check_g6(root):
