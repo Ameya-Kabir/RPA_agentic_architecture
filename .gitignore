@@ -1,6 +1,7 @@
 01-Resources/
 **/raw/
 **/target/
+**/ae-scratch/
 **/*.log
 **/screenshots/
 **/__pycache__/

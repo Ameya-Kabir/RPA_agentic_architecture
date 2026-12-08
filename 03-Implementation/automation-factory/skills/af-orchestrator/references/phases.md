@@ -14,6 +14,18 @@ approved). Each phase skill owns its files; the orchestrator checks the exit and
 | `final` | `package_final.py` | everything above | `05-Final_Solution/*` | PF1-PF5 clean (`final.md`) | `package_final.py` runs `advance done` |
 | `done` | - | - | - | - | only an owner-requested move back |
 
+## AE notes (target `ae`)
+
+- **Step map.** During `implement`, as `ae-workflow-gen` names the AE steps, write
+  `03-Implementation/ae/af-step-map.json`: step document step id -> `WF_<Name>::<StepName>`, for example
+  `{"MOD_x.S010": "WF_Login::WC_Login"}`. List every step that reads from the page (a read, a table
+  extraction, a loop's source, a decision's source). `af-test`'s bridge (`ae_cases_bridge.py`) turns a case's page
+  states into stubs on exactly these steps; a locator with no mapped step is reported there and its case is not
+  simulated. Check that the file exists before `advance test`.
+- **Sealed files.** `ae-workflow-gen` seals every `.psw`/`.psp` it writes. `af-test` may simulate them only through an
+  unsealed scratch copy, and only when gate 2 recorded `gates.design.ae_scratch_unseal: true`; without it the AE
+  test loop stops at "ready for manual simulation" and the verdict is INCOMPLETE.
+
 ## Rules that hold in every phase
 
 - **Resume:** `af_state.py <root> show` first; continue at the recorded phase; never redo an approved phase.

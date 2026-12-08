@@ -41,7 +41,7 @@ the real code. You are done when the exit contract below holds.
 | Writes | Never writes |
 |---|---|
 | `fixtures/*.html` through `make_fixtures.py` | source, tests, `pom.xml`, `locators.json` (the generator's) |
-| `04-Testing/iteration-N/{results.json,report.md,new-cases.md}` | `04-Testing/results.json`, any file outside `iteration-N/` |
+| `04-Testing/iteration-N/{results.json,report.md,new-cases.md}`; AE: also `tc-map.json`, `sim-cases.json`, `simulation/` | `04-Testing/results.json`, any file outside `iteration-N/`; a sealed file unsealed in place |
 | new cases appended to `02-Design/test-cases.json` (`origin: test-iteration-N`) | edits, reorders or deletes of existing cases; `design.md`, step doc, `requirements.md` |
 | status draft -> approved, only for drafts the owner said yes to | `@Disabled`, a skipped, deleted or subset-run test; a status you chose for the owner |
 | state: `af_state.py iterate` or `advance final` | a hand-edited `af-state.json`; `approve`, `target` |
@@ -114,6 +114,18 @@ defect. Never edit `af-state.json`.
 
 Last: **one reply** to everyone who asked. Verdict; failures with module; new cases and the single question for the
 owner; what you declined and why; the "does not prove" line; the real-system command; what happens next.
+
+## Target `ae`
+
+When `af-state.json -> target` is `ae`, Steps 1-2 become the back-end simulation (`references/test-loop.md`
+section 8); Steps 0 and 3-7 hold. `scripts/ae_cases_bridge.py` bridges the cases (`to-cases`), the simulator is
+`ps-workflow-standards/scripts/simulate_flow.py`, and `results` turns its report into `results.json`.
+
+- **Sealed files:** unseal a scratch copy into `04-Testing/iteration-N/ae-scratch/` only when
+  `gates.design.ae_scratch_unseal` is true, and delete it as the last step even on failure; the report says it was
+  deleted. Without the flag stop at "ready for manual simulation" (`results --not-run`, INCOMPLETE) and say so.
+- A locator with no entry in `03-Implementation/ae/af-step-map.json` is a finding, and its case is not simulated.
+- "Does not prove": the AE row of `references/layers.md` (the simulator's limits).
 
 ## Exit contract
 
