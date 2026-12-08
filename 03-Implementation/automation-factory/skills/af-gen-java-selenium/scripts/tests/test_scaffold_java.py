@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -154,6 +155,19 @@ class ScaffoldTests(unittest.TestCase):
         self.assertEqual(deps["playwright"].text, pw["playwright"])
         for art in ("selenium-chrome-driver", "selenium-support"):
             self.assertNotIn(art, deps)
+
+    def test_playwright_flavor_with_missing_defaults_file_is_refused_and_writes_nothing(self):
+        missing = os.path.join(self.tmp.name, "nowhere", "playwright-defaults.json")
+        flavors = dict(scaffold_java.FLAVORS, playwright=missing)
+        with mock.patch.dict(scaffold_java.FLAVORS, flavors):
+            with self.assertRaises(ValueError) as cm:
+                self.make(flavor="playwright")
+            self.assertIn("playwright-defaults.json", str(cm.exception))
+            self.assertIn("does not exist", str(cm.exception))
+            self.assertFalse(os.path.exists(self.out))
+            self.assertEqual(scaffold_java.main([self.out, "--group", "com.acme", "--artifact", "demo-bot",
+                                                 "--package", "com.acme.demo", "--flavor", "playwright"]), 1)
+            self.assertFalse(os.path.exists(self.out))
 
     def test_playwright_overlay_files_and_tokens(self):
         files = self.make(flavor="playwright")

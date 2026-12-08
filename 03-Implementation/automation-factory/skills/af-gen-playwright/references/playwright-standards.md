@@ -26,7 +26,7 @@ The pom holds `com.microsoft.playwright:playwright` at the version of `reference
 
 ## 2. Layering
 
-Rules 1, 4, 5 and 6 are unchanged with these translations; rules 2 and 3 change:
+Rules 5 and 6 are unchanged. Rule 1 is the same with the Playwright types; rules 2, 3 and 4 change:
 
 1. Page interfaces take and return plain Java types, never `Page`, `Locator` or `BrowserContext`.
 2. **Flows never import Playwright.** No `com.microsoft.playwright` reference, and no use of `Page`, `Locator`,
@@ -37,8 +37,10 @@ Rules 1, 4, 5 and 6 are unchanged with these translations; rules 2 and 3 change:
    Playwright exception leaves a page. Playwright's `TimeoutError` is `com.microsoft.playwright.TimeoutError`, not
    `java.util.concurrent.TimeoutException`.
 4. **No selector outside `locators.json`.** `J2` also flags `.locator(...)`, `.frameLocator(...)` and
-   `.getBy…(...)` (`getByRole`, `getByText`, `getByLabel`, ...) in `pages/` and `flows/`. The one exception, the
-   structure of a row found through `Locators`: `row.locator("td")`, `"th"`, `"tr"`.
+   `.getByAltText/Label/Placeholder/Role/TestId/Text/Title(...)` in `pages/` and `flows/`. The one exception, the
+   structure of a row found through `Locators`: `row.locator("td")`, `"th"`, `"tr"`, never on a page or frame
+   (a receiver named `page`, `frame`, `p` or `context`, declared `Page`, `Frame`, `FrameLocator` or
+   `BrowserContext`, or a `page()`/`frame()` call is flagged). Other `getBy…` methods (a repository's `getById`) are not selectors.
 
 `PageActions` (shared once per project; the imports matter):
 

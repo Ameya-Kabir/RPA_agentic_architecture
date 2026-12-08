@@ -15,7 +15,9 @@ A package folder named `flows` or `pages` (at any depth below src/{main,test}/ja
   J2 error  main flows/ or pages/ code holds a selector: a string literal with `//` (not `://`), `[@`, `css=`,
             `xpath=` or a CSS `#id`; or a By.id/name/xpath/cssSelector/className/linkText/partialLinkText call
             (By.tagName for the cells of a row found through Locators is allowed); or a Playwright
-            .locator(...), .frameLocator(...) or .getBy...(...) call (only row.locator("td"|"th"|"tr") is allowed)
+            .locator(...), .frameLocator(...) or .getByAltText/Label/Placeholder/Role/TestId/Text/Title(...) call
+            (only row.locator("td"|"th"|"tr") is allowed, and not on a page or frame: an identifier named
+            page/frame/p/context or declared Page/Frame/FrameLocator/BrowserContext, or a call named page()/frame())
   J3 error  a pause in main sources: Thread.sleep, TimeUnit.X.sleep, any sleep(...), LockSupport.park*,
             Object.wait(timeout), Playwright's waitForTimeout(...). Exactly <base>/core/Retry.java is exempt, <base> being the package folder
             that holds App.java (no App.java: nothing is exempt)
@@ -53,7 +55,10 @@ PLAYWRIGHT_RE = re.compile(r"\bcom\s*\.\s*microsoft\s*\.\s*playwright\b")
 DRIVER_CLASS_RE = re.compile(r"(?<![\w$.])(?:[\w$]+\s*\.\s*)*(WebDriver|WebElement|Locators|Waits|DriverFactory"
                              r"|Page|Locator|FrameLocator|BrowserContext|BrowserFactory)\b(?![\w$])")
 BY_CALL_RE = re.compile(r"\bBy\s*\.\s*(id|name|xpath|cssSelector|className|linkText|partialLinkText)\s*\(")
-PW_SELECTOR_CALL_RE = re.compile(r"\.\s*(locator|frameLocator|getBy\w+)\s*\(")
+PW_SELECTOR_CALL_RE = re.compile(r"\.\s*(locator|frameLocator|getByAltText|getByLabel|getByPlaceholder|getByRole"
+                                 r"|getByTestId|getByText|getByTitle)\s*\(")
+PW_ROOT_NAMES = frozenset(("page", "frame", "mainframe", "contentframe", "p", "context"))  # a whole page, not a row
+TAIL_IDENT_RE = re.compile(r"([A-Za-z_$][\w$]*)\s*$")
 ROW_STRUCTURE = ("td", "th", "tr")  # row.locator("td"): structure of a row found through Locators, not a selector
 SELECTOR_RES = (
     ("an XPath '//'", re.compile(r"(?<!:)//")),
@@ -193,6 +198,31 @@ def check_j1(src):
     return out
 
 
+def _row_receiver(src, dot_at):
+    """Can the receiver of the `.locator(` call at dot_at be a row (a Locator found through Locators)? Not when it
+    is a page or frame: an identifier named page/frame/p/..., one declared as Page/Frame/FrameLocator/BrowserContext
+    in this file, or a call named like one (session.page(), x.mainFrame()). A call such as rows.get(0) or
+    locators.find(page, id) returns a Locator, so it can be a row."""
+    before = src.code[:dot_at].rstrip()
+    if before.endswith(")"):
+        depth, k = 0, len(before) - 1
+        while k >= 0:
+            depth += before[k] == ")"
+            depth -= before[k] == "("
+            if depth == 0:
+                break
+            k -= 1
+        call = TAIL_IDENT_RE.search(before[:k])
+        return not (call and call.group(1).lower() in PW_ROOT_NAMES)
+    ident = TAIL_IDENT_RE.search(before)
+    if not ident:
+        return False
+    name = ident.group(1)
+    if name.lower() in PW_ROOT_NAMES:
+        return False
+    return not re.search(r"\b(?:Page|Frame|FrameLocator|BrowserContext)\s+%s\b" % re.escape(name), src.code)
+
+
 def check_j2(src):
     out = []
     for offset, content in src.literals:
@@ -213,11 +243,12 @@ def check_j2(src):
             pos += 1
         content = literal_at.get(pos)
         if m.group(1) == "locator" and content is not None and content.strip() in ROW_STRUCTURE \
-                and src.code[pos + len(content) + 2:].lstrip().startswith(")"):
+                and src.code[pos + len(content) + 2:].lstrip().startswith(")") and _row_receiver(src, m.start()):
             continue
         out.append(Finding("J2", "error", src.where(m.start()),
                            ".%s(...) builds a selector in code; add a locator to the step document and use "
-                           "Locators/Waits (only row.locator(\"td\"|\"th\"|\"tr\") is allowed)" % m.group(1)))
+                           "Locators/Waits (only row.locator(\"td\"|\"th\"|\"tr\") on a row, not a page or frame, "
+                           "is allowed)" % m.group(1)))
     return out
 
 

@@ -206,6 +206,45 @@ class J2Tests(LintTestBase):
         self.put(MAIN + "flows/OrdersFlow.java", java("flows", 'class OrdersFlow {\n    Object a = p.locator("x");\n}'))
         self.assertEqual(len(self.codes(self.lint(), "J2")), 7)
 
+    def test_j2_each_playwright_get_by_method_flags_but_accessors_do_not(self):
+        for name in ("getByAltText", "getByLabel", "getByPlaceholder", "getByRole", "getByTestId", "getByText",
+                     "getByTitle"):
+            self.put(MAIN + "pages/playwright/PlaywrightOrdersPage.java", java(
+                "pages.playwright", "class PlaywrightOrdersPage {\n    Object a = page.%s(x);\n}" % name))
+            self.assertEqual(len(self.codes(self.lint(), "J2")), 1, name)
+        self.put(MAIN + "pages/playwright/PlaywrightOrdersPage.java", java("pages.playwright", "class P { }"))
+        self.put(MAIN + "flows/OrdersFlow.java", java("flows", "\n".join([
+            "class OrdersFlow {",
+            "    Object a = runs.getById(id);",
+            "    Object b = repo.getByName(n);",
+            "    Object c = data.getByIndex(3);",
+            "}"])))
+        self.assertEqual(self.codes(self.lint(), "J2"), [])
+
+    def test_j2_row_structure_exemption_needs_a_non_page_receiver(self):
+        for receiver in ("page", "frame", "mainFrame", "session.page()", "p"):
+            self.put(MAIN + "pages/playwright/PlaywrightOrdersPage.java", java(
+                "pages.playwright", 'class PlaywrightOrdersPage {\n    Object a = %s.locator("td");\n}' % receiver))
+            self.assertEqual(len(self.codes(self.lint(), "J2")), 1, receiver)
+        # a receiver declared as a Playwright page, frame or context is flagged whatever it is called
+        self.put(MAIN + "pages/playwright/PlaywrightOrdersPage.java", java("pages.playwright", "\n".join([
+            "class PlaywrightOrdersPage {",
+            "    Page main;",
+            '    Object a = main.locator("tr");',
+            "    void m(Frame inner, FrameLocator fl) {",
+            '        inner.locator("td");',
+            '        fl.locator("th");',
+            "    }",
+            "}"])))
+        self.assertEqual(len(self.codes(self.lint(), "J2")), 3)
+        self.put(MAIN + "pages/playwright/PlaywrightOrdersPage.java", java("pages.playwright", "\n".join([
+            "class PlaywrightOrdersPage {",
+            '    Object a = row.locator("td");',
+            '    Object b = locators.find(page, "LOC_row").locator("th");',
+            '    Object c = rows.get(0).locator("td");',
+            "}"])))
+        self.assertEqual(self.codes(self.lint(), "J2"), [])
+
     def test_j2_playwright_row_structure_and_core_are_fine(self):
         self.put(MAIN + "pages/playwright/PlaywrightOrdersPage.java", java("pages.playwright", "\n".join([
             "class PlaywrightOrdersPage {",
