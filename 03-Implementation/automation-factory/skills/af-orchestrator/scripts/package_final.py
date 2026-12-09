@@ -140,8 +140,25 @@ def _table(header, rows):
     return "\n".join(lines)
 
 
-def _layer_rows(target):
-    """The layers.md table rows of the layers that ran for `target`, verbatim (header and separator included)."""
+def _ran(environment, key):
+    """True unless the results say `key` did not run (an absent key or environment is not a claim either way)."""
+    return not isinstance(environment, dict) or environment.get(key) is not False
+
+
+def _environment_text(environment):
+    """The results' environment as a bullet list (keys sorted, values as written); a note when it is absent."""
+    if not isinstance(environment, dict) or not environment:
+        return "Not recorded in results.json."
+    return "\n".join("- %s: %s" % (k, json.dumps(v) if isinstance(v, (bool, type(None))) else v)
+                     for k, v in sorted(environment.items()))
+
+
+def _layer_rows(target, environment=None):
+    """The layers.md table rows of the layers that ran for `target`, verbatim (header and separator included).
+
+    A layer shows only when the results do not say it did not run: Layer A needs `environment.maven`, Layer B also
+    `environment.browser`, the AE row `environment.ae_simulation`. Without any row a one-line note replaces the table.
+    """
     try:
         with open(LAYERS, "r", encoding="utf-8-sig") as f:
             lines = f.read().splitlines()
@@ -149,9 +166,23 @@ def _layer_rows(target):
         return "See `af-test/references/layers.md` for what each layer proves and does not prove."
     table = [ln for ln in lines if ln.startswith("|")]
     head = table[:2]
-    want = "| AE |" if target == "ae" else "| Java / Playwright |"
-    rows = [ln for ln in table[2:] if ln.startswith(want)]
-    return "\n".join(head + rows) if rows else "\n".join(table)
+    if target == "ae":
+        wanted = [("| AE |", _ran(environment, "ae_simulation"), "the back-end simulation")]
+    else:
+        maven = _ran(environment, "maven")
+        wanted = [("| Java / Playwright | Layer A", maven, "Layer A"),
+                  ("| Java / Playwright | Layer B", maven and _ran(environment, "browser"), "Layer B")]
+    rows, missing = [], []
+    for prefix, ran, label in wanted:
+        found = [ln for ln in table[2:] if ln.startswith(prefix)]
+        if ran:
+            rows += found
+        else:
+            missing.append(label)
+    out = "\n".join(head + rows) if rows else "No test layer ran."
+    if missing:
+        out += "\n\n%s did not run (see Environment)." % ", ".join(missing)
+    return out
 
 
 def _run_sections(target, jar, props):
@@ -271,7 +302,8 @@ def package(project_root):
     kind, name = art
     src = os.path.join(root, "03-Implementation", target)
     for e in list(os.scandir(final)):   # artefacts of an earlier run: another jar name, an ae/ folder
-        if (e.is_file() and e.name.endswith(".jar") and not (kind == "jar" and e.name == name))                 or (e.is_dir() and e.name == "ae" and kind != "dir"):
+        if (e.is_file() and e.name.endswith(".jar") and not (kind == "jar" and e.name == name)) \
+                or (e.is_dir() and e.name == "ae" and kind != "dir"):
             if e.is_dir():
                 shutil.rmtree(e.path)
             else:
@@ -317,8 +349,10 @@ def package(project_root):
     values = {
         "project": project, "target": target, "iteration": str(latest[0]), "verdict": results["verdict"],
         "summary": summary, "technology_decision": tech, "modules_table": modules_table, "tc_table": tc_table,
-        "does_not_prove": _layer_rows(target) + (
-            chr(10) * 2 + "Leak check: nothing checked (no journey or page)." if no_recordings else ""), "run_standalone": standalone, "run_from_ae": from_ae,
+        "environment": _environment_text(results.get("environment")),
+        "does_not_prove": _layer_rows(target, results.get("environment")) + (
+            chr(10) * 2 + "Leak check: nothing checked (no journey or page)." if no_recordings else ""),
+        "run_standalone": standalone, "run_from_ae": from_ae,
         "open_items": _open_items(root, sdoc), "package_files": "\n".join("- " + p for p in package_files),
     }
     with open(TEMPLATE, "r", encoding="utf-8-sig") as f:

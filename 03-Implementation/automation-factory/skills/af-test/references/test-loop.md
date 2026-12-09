@@ -24,7 +24,7 @@ you change is `02-Design/test-cases.json` (new cases appended, owner-approved dr
    `MAVEN_OPTS=-Djavax.net.ssl.trustStoreType=Windows-ROOT`. Run the whole suite: no `-Dtest`, no subset, no
    `-DskipTests`. Layer B always runs. A red build is expected data, not an error to hide.
 3. Only if Chrome or Maven truly cannot run: say why, pass `--no-browser` / `--no-maven` below. The verdict is then
-   INCOMPLETE, never PASS.
+   INCOMPLETE, never PASS (the summary also says INCOMPLETE when a P1/P2 case has a skipped method, whatever the flags).
 
 ## 2. Results
 
@@ -36,8 +36,12 @@ python -I -B <af-test>/scripts/surefire_summary.py 03-Implementation/java-seleni
 
 `results.json` is `af-results/1`: `iteration`, `environment` (`maven`, `browser`, optional `build_id`), `cases`
 (TC id -> `pass|fail|skip`), `verdict`, plus the extra keys `methods` (TC -> `Class.tcNNN_name` -> status) and
-`failures` (TC -> exception types only, no messages). Verdict: any fail = FAIL; else INCOMPLETE when a P1/P2 case is
-`skip` (no test, or Layer B skipped); else PASS. Draft cases have no test yet: when they would turn the verdict
+`failures` (TC -> exception types only, no messages); when there is one, `skipped` (TC -> skipped method keys),
+`unsynth` (the keys skipped with an `UNSYNTH ` message; prefix test only, no message text) and `unbound_skips` (a count
+of skipped entries that are not a `tcNNN_` method, such as an aborted `@BeforeAll`). Verdict: any fail = FAIL; else
+INCOMPLETE when a P1/P2 case is `skip` (no test), has a skipped method (a Layer B method under a passing Layer A one,
+`Assumptions.abort`, `UNSYNTH`), `environment.browser` is false, or any `unbound_skips`; else PASS. A layer that did
+not run is never a pass. Draft cases have no test yet: when they would turn the verdict
 INCOMPLETE, write `04-Testing/iteration-N/cases-approved.json` (the approved cases only) and pass it as `--cases`;
 list the drafts separately.
 Check: `validate_contract.py <results.json>` exit 0.
@@ -139,8 +143,9 @@ the AE authoring phase owes it).
    is `pass` when its row's result equals its expected outcome and it has no error (an expected failure tolerates the
    R2 "no error hop" rows, which are the failure itself); `fail` when the outcome differs (the simulator also shows T1),
    on any other error, or on an error in the project's static checks (S1, R1, R10); no row = `skip`. A run where
-   nothing executed (no TC pass/fail) is INCOMPLETE, never PASS. `AEB7` (scripts not run) and `AEB9` (files not read)
-   go in the report; the exit code is 2 for them. A row that cannot be parsed is `AEB4`: nothing is written, fix the
+   nothing executed (no TC pass/fail) is INCOMPLETE, never PASS, and so is a run whose scripts did not run (`AEB7`)
+   while a P1/P2 case exists (the script results are placeholders). `AEB7` and `AEB9` (files not read) go in the
+   report; the exit code is 2 for them. A row that cannot be parsed is `AEB4`: nothing is written, fix the
    report first; never copy the reason text of a row into the report.
 5. **Last step, always: delete `04-Testing/iteration-N/ae-scratch/`** (`shutil.rmtree`, then check it is gone). If it
    cannot be removed, say so first in the reply and stop: a readable copy of the project remains. The report states

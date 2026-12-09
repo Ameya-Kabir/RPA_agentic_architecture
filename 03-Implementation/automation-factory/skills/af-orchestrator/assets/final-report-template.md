@@ -20,6 +20,10 @@ Target: `{{target}}`. Test iteration {{iteration}}: verdict **{{verdict}}**.
 
 Requirement to case to step to test method to result: `traceability.md`.
 
+## Environment
+
+{{environment}}
+
 ## Does not prove
 
 {{does_not_prove}}

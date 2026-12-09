@@ -31,9 +31,10 @@ results: reads the simulator's simulation_report.md. A TC is `pass` when its cas
   expects and it has no error (for an expected failure: no error beyond the R2 "step fails and has no error hop"
   rows of that report section, which are the failure itself); `fail` otherwise, and `fail` for every case of a
   section whose static checks found an error (shown as "static check" in the Findings table); a TC with no row is
-  `skip`. Verdict: FAIL if any fail; INCOMPLETE when nothing ran (--not-run, or no TC pass/fail) or a TC with
-  priority other than P3 is `skip`; else PASS. --not-run writes every TC `skip`: "ready for manual simulation".
-  Findings: AEB7 warn (report says scripts were NOT run: script results are placeholders; exit 2),
+  `skip`. Verdict: FAIL if any fail; INCOMPLETE when nothing ran (--not-run, or no TC pass/fail), a TC with
+  priority other than P3 is `skip`, or the report says the scripts were NOT run (AEB7) while a P1/P2 TC exists
+  (script results are placeholders: never PASS); else PASS. --not-run writes every TC `skip`: "ready for manual simulation".
+  Findings: AEB7 warn (report says scripts were NOT run: script results are placeholders, verdict INCOMPLETE; exit 2),
   AEB9 warn (some files were not read by the simulator). AEB4 error: not a simulator report, or a case row that
   cannot be parsed (nothing written; the row's text is never echoed).
 Exit 0 clean, 1 any error, 2 warnings only.
@@ -257,11 +258,14 @@ def results_not_run(tc_ids, iteration=1, priorities=None):
 
 def _results(cases, iteration, priorities, simulated, scripts_run):
     ran = any(s in ("pass", "fail") for s in cases.values())
+    required = any((priorities or {}).get(tc) != "P3" for tc in cases)  # a P1/P2 case (or priority unknown)
     if "fail" in cases.values():
         verdict = "FAIL"
     elif not simulated or not ran or any(s == "skip" and (priorities or {}).get(tc) != "P3"
                                          for tc, s in cases.items()):
         verdict = "INCOMPLETE"  # a run where nothing executed is never PASS
+    elif required and not scripts_run:
+        verdict = "INCOMPLETE"  # the scripts did not run: their results are placeholders, never a pass
     else:
         verdict = "PASS"
     env = dict(ENV)

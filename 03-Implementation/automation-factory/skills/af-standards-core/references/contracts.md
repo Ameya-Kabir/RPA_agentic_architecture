@@ -144,7 +144,8 @@ Rows are parsed with `^\| (REQ|GAP|ASM|Q)-\d{3} \|`; ids are unique per prefix.
   `{"schema": "af-results/1", "iteration": N, "environment": {"maven": true, "browser": true},
   "cases": {"TC-001": "pass" | "fail" | "skip"}, "verdict": "PASS" | "FAIL" | "INCOMPLETE"}`.
   A TC fails if any of its methods fails and is `skip` only if all skipped. `INCOMPLETE`: no failure but a P1/P2
-  TC skipped; never reported as PASS.
+  TC skipped, a P1/P2 TC with a skipped method, `environment.browser` false (or, for AE, `scripts_run` false); a layer
+  that did not run is never reported as PASS.
 
 ## `design.md`
 

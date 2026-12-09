@@ -16,6 +16,9 @@ class is `App`; `<artifactId>` is in the project's `pom.xml`; secrets come from 
 Other targets: the run instruction in `design.md`; if it has none, say that the owner must name it.
 
 Reading the environment: `environment.browser: false` means Layer B did not run; say so in the report, and the
-verdict cannot be PASS (its P1/P2 cases are `skip`). `environment.maven: false` means neither layer ran.
-A skipped Layer B case is never a pass. For AE, `environment.ae_simulation: false` means the simulator did not run
-("ready for manual simulation"): every case is `skip`. `UNSYNTH` fixture warnings are listed in the report with the locator.
+verdict cannot be PASS while a P1/P2 case exists. `environment.maven: false` means neither layer ran.
+A skipped Layer B method (Chrome could not start, `UNSYNTH`) is never a pass: the verdict is INCOMPLETE and the
+results list the skipped method keys. For AE, `environment.ae_simulation: false` means the simulator did not run
+("ready for manual simulation"): every case is `skip`; `environment.scripts_run: false` means script results are
+placeholders, and the verdict cannot be PASS while a P1/P2 case exists. `UNSYNTH` fixture warnings are listed in the
+report with the locator. The final package prints the environment and only the rows of the layers that ran.

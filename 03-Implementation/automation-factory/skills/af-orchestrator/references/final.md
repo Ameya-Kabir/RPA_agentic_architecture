@@ -19,8 +19,10 @@ Findings print as `<CODE> <severity> <path>: <message>`, codes and counts only, 
 
 - The artefact: the shaded jar, or the folder `ae/` copied whole.
 - `final-report.md`, from `assets/final-report-template.md`: summary, technology decision (target, pointer to
-  `design.md`), modules, the test-case table with results, **Does not prove** (the layer rows of
-  `af-test/references/layers.md`, verbatim, plus the closing line), how to run, open items, package contents.
+  `design.md`), modules, the test-case table with results, **Environment** (the results' `environment` keys: maven,
+  browser, build id, and for AE ae_simulation and scripts_run), **Does not prove** (the rows of
+  `af-test/references/layers.md` of the layers that ran, verbatim, plus the closing line; a layer the environment says
+  did not run gets no row), how to run, open items, package contents.
 - `traceability.md`: REQ, TC, step ids, test method (`Class.tcNNN_name`), result.
 - `kb-proposals.md`: empty sections New locators, Quirks, Reusable modules, Corner cases.
 

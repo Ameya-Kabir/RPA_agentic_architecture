@@ -73,7 +73,8 @@ expected result. A "no" is not yours to apply: stop and report (the requirements
 `references/test-loop.md` section 1. `make_fixtures.py` first (captured pages win), then the whole suite through
 the wrapper: no `-Dtest`, no `-DskipTests`, no subset. A failing test is a result, not a problem to remove. Layer B
 always runs; only a machine that truly has no Chrome/Maven gets `--no-browser` / `--no-maven`, and then the verdict
-is INCOMPLETE.
+is INCOMPLETE. So is a run where a P1/P2 case has a skipped method (Chrome could not start, an `UNSYNTH` fixture
+skip): a layer that did not run is never a pass.
 
 ## Step 2: results.json
 
@@ -125,8 +126,8 @@ section 8); Steps 0 and 3-7 hold. `scripts/ae_cases_bridge.py` bridges the cases
   `gates.design.ae_scratch_unseal` is true, and delete it as the last step even on failure; the report says it was
   deleted. Without the flag stop at "ready for manual simulation" (`results --not-run`, INCOMPLETE) and say so.
 - A locator with no entry in `03-Implementation/ae/af-step-map.json` is a finding, and its case is not simulated.
-- A TC expecting `Failure` passes when the simulator ends in failure; a run where nothing executed is INCOMPLETE,
-  never PASS (`test-loop.md` section 8).
+- A TC expecting `Failure` passes when the simulator ends in failure; a run where nothing executed, or where the
+  scripts did not run (`AEB7`) while a P1/P2 case exists, is INCOMPLETE, never PASS (`test-loop.md` section 8).
 - "Does not prove": the AE row of `references/layers.md` (the simulator's limits).
 
 ## Exit contract

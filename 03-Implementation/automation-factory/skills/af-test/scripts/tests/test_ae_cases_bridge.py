@@ -257,6 +257,27 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual((cm.exception.finding.code, cm.exception.finding.severity), ("AEB4", "error"))
         self.assertIn("TC-001", cm.exception.finding.message)
 
+    def test_scripts_not_run_is_incomplete_when_a_p1_p2_case_exists(self):
+        # final review item 3: the simulator ran without the script engine, so P1/P2 results are placeholders
+        rep = sim_report([("TC-001", "success", 0, 0), ("TC-002", "success", 0, 0)], scripts=False)
+        r = bridge.results_from_report(rep, ["TC-001", "TC-002"], priorities={"TC-001": "P1", "TC-002": "P3"})
+        self.assertEqual(r["cases"], {"TC-001": "pass", "TC-002": "pass"})
+        self.assertIs(r["environment"]["scripts_run"], False)
+        self.assertEqual(r["verdict"], "INCOMPLETE")
+        r = bridge.results_from_report(rep, ["TC-001", "TC-002"], priorities={"TC-001": "P2"})
+        self.assertEqual(r["verdict"], "INCOMPLETE")
+        # no priorities given: a case is not known to be P3
+        self.assertEqual(bridge.results_from_report(rep, ["TC-001"])["verdict"], "INCOMPLETE")
+        # only P3 cases: nothing required
+        r = bridge.results_from_report(rep, ["TC-001", "TC-002"], priorities={"TC-001": "P3", "TC-002": "P3"})
+        self.assertEqual(r["verdict"], "PASS")
+        # a failure is still FAIL
+        rep = sim_report([("TC-001", "failure", 0, 0)], scripts=False)
+        self.assertEqual(bridge.results_from_report(rep, ["TC-001"], priorities={"TC-001": "P1"})["verdict"], "FAIL")
+        # scripts run: unchanged
+        rep = sim_report([("TC-001", "success", 0, 0)])
+        self.assertEqual(bridge.results_from_report(rep, ["TC-001"], priorities={"TC-001": "P1"})["verdict"], "PASS")
+
     def test_report_flags(self):
         self.assertEqual(bridge.report_flags(sim_report([("TC-001", "success", 0, 0)])), [])
         fl = bridge.report_flags(sim_report([("TC-001", "success", 0, 0)], scripts=False))
@@ -393,7 +414,10 @@ class CliTests(unittest.TestCase):
         code, text = self.cli("results", "--report", rp, "--cases", tcp, "--iteration", "1", "--out", out)
         self.assertEqual(code, 2)
         self.assertIn("AEB7 warn", text)
-        self.assertEqual(afcore.load_json(out)["environment"]["scripts_run"], False)
+        doc = afcore.load_json(out)
+        self.assertEqual(doc["environment"]["scripts_run"], False)
+        self.assertEqual(doc["cases"], {"TC-001": "pass"})
+        self.assertEqual(doc["verdict"], "INCOMPLETE")  # script results were placeholders: never PASS
 
     def test_empty_case_list_rejected(self):
         tcp = self.put("test-cases.json", tcs())

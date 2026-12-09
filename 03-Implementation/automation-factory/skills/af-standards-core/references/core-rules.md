@@ -190,8 +190,8 @@ prefix `tcNNN_` (AE: `tc-map.json`). `trace_check.py <project_root>` before fina
 
 - Every report states which checks ran, their exit codes and findings, and what was not verified.
 - Test reports end with the "does not prove" column for each layer that ran.
-- `INCOMPLETE` (no failure, but a P1/P2 case skipped) is never reported as PASS. A check that could not run is
-  reported as not run, never as passed.
+- `INCOMPLETE` (no failure, but a P1/P2 case skipped, a layer such as Layer B or the AE scripts not run) is never
+  reported as PASS. A check that could not run is reported as not run, never as passed.
 
 ## Rule 8 — Precedence
 

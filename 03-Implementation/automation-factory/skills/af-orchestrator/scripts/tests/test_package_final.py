@@ -72,12 +72,14 @@ class PackageBase(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def results(self, n, verdict, status):
+    def results(self, n, verdict, status, environment=None):
         d = os.path.join(self.root, "04-Testing", "iteration-%d" % n)
         os.makedirs(d, exist_ok=True)
-        write_json(os.path.join(d, "results.json"),
-                   {"schema": "af-results/1", "iteration": n, "verdict": verdict,
-                    "cases": {t: status for t in self.tc_ids}})
+        doc = {"schema": "af-results/1", "iteration": n, "verdict": verdict,
+               "cases": {t: status for t in self.tc_ids}}
+        if environment is not None:
+            doc["environment"] = environment
+        write_json(os.path.join(d, "results.json"), doc)
 
     def final(self, name=""):
         return os.path.join(self.root, "05-Final_Solution", name)
@@ -206,6 +208,53 @@ class PackageTests(PackageBase):
         rep = open(self.final("final-report.md"), encoding="utf-8").read()
         self.assertNotIn("| AE |", rep)
         self.assertNotIn("simulate_flow", rep)
+
+    def report(self, environment, target=None):
+        if target:
+            s = af_state.load(self.root)
+            s["target"] = target
+            af_state.save(self.root, s)
+        self.results(2, "PASS", "pass", environment)
+        self.assertEqual(package_final.package(self.root), [])
+        return open(self.final("final-report.md"), encoding="utf-8").read()
+
+    def test_report_shows_the_environment(self):
+        rep = self.report({"maven": True, "browser": True, "build_id": "b-7"})
+        self.assertIn("## Environment", rep)
+        for line in ("- maven: true", "- browser: true", "- build_id: b-7"):
+            self.assertIn(line, rep)
+        self.assertIn("Layer A: flow logic", rep)
+        self.assertIn("Layer B: fixture pages", rep)
+
+    def test_report_without_environment_says_so(self):
+        rep = self.report(None)
+        self.assertIn("Not recorded in results.json", rep)
+        self.assertIn("Layer B: fixture pages", rep)
+
+    def test_report_layer_b_row_only_when_layer_b_ran(self):
+        rep = self.report({"maven": True, "browser": False})
+        self.assertIn("- browser: false", rep)
+        self.assertIn("Layer A: flow logic", rep)
+        self.assertNotIn("Layer B: fixture pages", rep)
+        self.assertIn("Layer B did not run", rep)
+
+    def test_report_no_layer_rows_when_maven_did_not_run(self):
+        rep = self.report({"maven": False, "browser": False})
+        self.assertNotIn("Layer A: flow logic", rep)
+        self.assertNotIn("Layer B: fixture pages", rep)
+        self.assertIn("No test layer ran", rep)
+
+    def test_report_ae_row_only_when_the_simulator_ran(self):
+        ae = os.path.join(self.root, "03-Implementation", "ae")
+        os.makedirs(ae)
+        with open(os.path.join(ae, "PR_Main.psp"), "w", encoding="utf-8") as f:
+            f.write("<process/>")
+        rep = self.report({"maven": False, "browser": False, "ae_simulation": True, "scripts_run": True}, "ae")
+        self.assertIn("| AE |", rep)
+        self.assertIn("- scripts_run: true", rep)
+        rep = self.report({"maven": False, "browser": False, "ae_simulation": False, "scripts_run": False})
+        self.assertNotIn("| AE |", rep)
+        self.assertIn("- ae_simulation: false", rep)
 
     def test_tests_jar_is_not_the_artefact(self):
         tgt = os.path.join(self.java, "target")

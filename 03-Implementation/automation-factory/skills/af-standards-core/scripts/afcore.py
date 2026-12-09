@@ -292,7 +292,8 @@ def is_valid_owner_literal(value):
     if not isinstance(value, str):
         return False
     v = value.strip()
-    return bool(v) and len(v) <= 40 and not any(c.isdigit() for c in v) and "@" not in v         and not is_dynamic_id(v)
+    return bool(v) and len(v) <= 40 and not any(c.isdigit() for c in v) and "@" not in v \
+        and not is_dynamic_id(v)
 
 
 # Attribute literals (spec 12, ruling 2026-11-22): one predicate for the gate and the converters.

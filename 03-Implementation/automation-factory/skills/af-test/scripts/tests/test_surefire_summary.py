@@ -61,10 +61,86 @@ class T(unittest.TestCase):
         r = self.run_(tc("tc001_a", "<error type='e.Boom'/>"), cases((1, "P3")))
         self.assertEqual(r["cases"]["TC-001"], "fail")
 
-    def test_mixed_skip_and_pass_is_pass(self):
+    def test_mixed_skip_and_pass_is_incomplete(self):
+        # a skipped method of a P1/P2 TC is a layer that did not run: never PASS (final review item 1)
         r = self.run_(tc("tc001_a", "<skipped/>") + tc("tc001_b"), cases((1, "P1")))
         self.assertEqual(r["cases"]["TC-001"], "pass")
+        self.assertEqual(r["verdict"], "INCOMPLETE")
+        self.assertEqual(r["skipped"], {"TC-001": ["c.T.tc001_a"]})
+
+    def test_no_browser_layer_a_pass_layer_b_skip_is_incomplete(self):
+        # the reviewer's probe: --no-browser, Layer A passed, Layer B skipped
+        body = (tc("tc001_a") + '<testcase name="tc001_b" classname="c.PagesTest"><skipped/></testcase>')
+        r = self.run_(body, cases((1, "P1")), {"maven": True, "browser": False})
+        self.assertEqual(r["environment"]["browser"], False)
+        self.assertEqual(r["verdict"], "INCOMPLETE")
+        self.assertEqual(r["skipped"], {"TC-001": ["c.PagesTest.tc001_b"]})
+
+    def test_no_browser_without_any_skip_is_still_incomplete(self):
+        r = self.run_(tc("tc001_a") + tc("tc002_a"), cases((1, "P1"), (2, "P2")),
+                      {"maven": True, "browser": False})
+        self.assertEqual(r["verdict"], "INCOMPLETE")
+        self.assertNotIn("skipped", r)
+
+    def test_no_browser_p3_only_is_pass(self):
+        r = self.run_(tc("tc001_a"), cases((1, "P3")), {"maven": True, "browser": False})
         self.assertEqual(r["verdict"], "PASS")
+
+    def test_no_browser_and_a_failure_is_fail(self):
+        r = self.run_(tc("tc001_a", "<failure type='e.X'/>"), cases((1, "P1")),
+                      {"maven": True, "browser": False})
+        self.assertEqual(r["verdict"], "FAIL")
+
+    def test_unsynth_skip_is_not_run_and_message_not_copied(self):
+        body = (tc("tc001_a") + '<testcase name="tc001_b" classname="c.PagesTest"><skipped message="UNSYNTH '
+                'LOC_secret_word: no fixture"/></testcase>')
+        r = self.run_(body, cases((1, "P1")))
+        self.assertEqual(r["verdict"], "INCOMPLETE")
+        self.assertEqual(r["skipped"], {"TC-001": ["c.PagesTest.tc001_b"]})
+        self.assertEqual(r["unsynth"], {"TC-001": ["c.PagesTest.tc001_b"]})
+        self.assertNotIn("secret_word", json.dumps(r))
+
+    def test_other_skip_message_is_not_unsynth(self):
+        body = (tc("tc001_a") + '<testcase name="tc001_b" classname="c.PagesTest"><skipped message='
+                '"headless Chrome could not start"/></testcase>')
+        r = self.run_(body, cases((1, "P1")))
+        self.assertEqual(r["verdict"], "INCOMPLETE")
+        self.assertIn("skipped", r)
+        self.assertNotIn("unsynth", r)
+        self.assertNotIn("Chrome", json.dumps(r))
+
+    def test_skipped_method_of_p3_tc_is_pass(self):
+        r = self.run_(tc("tc001_a") + tc("tc002_a") + tc("tc002_b", "<skipped/>"), cases((1, "P1"), (2, "P3")))
+        self.assertEqual(r["verdict"], "PASS")
+        self.assertEqual(r["skipped"], {"TC-002": ["c.T.tc002_b"]})
+
+    def test_parameterized_partial_skip_stays_a_pass_method(self):
+        # invocations of one method merge: skip only if all skip, so one passing invocation is a run
+        r = self.run_(tc("tc001_a[1]", "<skipped/>") + tc("tc001_a[2]"), cases((1, "P1")))
+        self.assertEqual(r["verdict"], "PASS")
+        self.assertNotIn("skipped", r)
+
+    def test_class_level_abort_is_not_run(self):
+        # JUnit reports an aborted @BeforeAll (Chrome could not start) as one skipped entry named after the class,
+        # not as a tcNNN_ method: Layer A passed, Layer B never ran, yet no tc method is skipped
+        body = (tc("tc001_a") + '<testcase name="c.PagesTest" classname="c.PagesTest"><skipped message='
+                '"headless Chrome could not start"/></testcase>')
+        r = self.run_(body, cases((1, "P1")))
+        self.assertEqual(r["verdict"], "INCOMPLETE")
+        self.assertEqual(r["unbound_skips"], 1)
+        self.assertNotIn("Chrome", json.dumps(r))
+        r = self.run_(body, cases((1, "P3")))   # nothing but P3: nothing required
+        self.assertEqual(r["verdict"], "PASS")
+
+    def test_skipped_template_selftest_is_not_run(self):
+        r = self.run_(tc("tc001_a") + tc("tc000_self", "<skipped/>"), cases((1, "P2")))
+        self.assertEqual(r["verdict"], "INCOMPLETE")
+        self.assertEqual(r["unbound_skips"], 1)
+
+    def test_result_with_skips_validates(self):
+        body = tc("tc001_a") + '<testcase name="tc001_b" classname="c.P"><skipped message="UNSYNTH x"/></testcase>'
+        r = self.run_(body, cases((1, "P1")))
+        self.assertEqual(validate_contract.validate_results(r), [])
 
     def test_all_skipped_is_incomplete(self):
         r = self.run_(tc("tc001_a", "<skipped/>"), cases((1, "P1")))
@@ -125,6 +201,7 @@ class T(unittest.TestCase):
         r = afcore.load_json(out)
         self.assertEqual(r["environment"], {"maven": True, "browser": False, "build_id": "b-12.3"})
         self.assertEqual(r["iteration"], 3)
+        self.assertEqual(r["verdict"], "INCOMPLETE")   # Layer B did not run: never PASS
 
     def test_cli_no_maven(self):
         out = os.path.join(self.tmp, "results.json")
