@@ -22,6 +22,11 @@ def read(p):
         return f.read()
 
 
+def squash(text):
+    """One line, single spaces: a needle must not depend on how a document wraps its lines."""
+    return " ".join(text.split())
+
+
 def design_dirs():
     out = []
     if os.path.isdir(SCENARIOS):
@@ -83,7 +88,7 @@ class DocsTests(unittest.TestCase):
             self.assertIn(needle, text, needle)
 
     def test_offers_the_orchestrator_in_mode_stepdoc(self):
-        self.assertRegex(read(os.path.join(SKILL, "SKILL.md")), r"af-orchestrator`? with mode\s+`stepdoc`")
+        self.assertIn("af-orchestrator` with mode `stepdoc`", squash(read(os.path.join(SKILL, "SKILL.md"))))
 
     def test_description_names_the_triggers(self):
         head = read(os.path.join(SKILL, "SKILL.md")).split("---", 2)[1].lower()
@@ -93,6 +98,12 @@ class DocsTests(unittest.TestCase):
     def test_reverse_mapping_states_the_output_location(self):
         text = read(os.path.join(REFS, "reverse-mapping.md"))
         self.assertIn("--out 02-Design/step-document.json", text)
+
+    def test_reverse_mapping_states_the_flow_rules(self):
+        text = squash(read(os.path.join(REFS, "reverse-mapping.md")))
+        for needle in ("explicit jump", "`always`", "`failed:<step id>`", "blocking `Q-`", "never a silent layout",
+                       "fans out", "jumps back", "split of a long module", "30 s"):
+            self.assertIn(needle, text, needle)
 
     @unittest.skipUnless(design_dirs(), "no scenario workspace present")
     def test_docs_do_not_seed_scenario_answers(self):

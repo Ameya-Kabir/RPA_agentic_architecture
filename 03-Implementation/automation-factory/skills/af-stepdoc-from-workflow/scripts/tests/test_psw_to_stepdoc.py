@@ -57,6 +57,34 @@ def hop(a, b):
     return (a, b)
 
 
+def run(mod, picks=None, limit=300):
+    """Read one module the way the Step Document says: steps in order, a decision jumps to its branch's goto
+    (`next` = the following step, `end` = stop). `picks` maps a text found in a decision's description to the branch
+    taken (`true` / `false`); an `always` jump takes its only branch, a `failed:` decision takes `false` unless picked.
+    Returns the labels (locator id without LOC_, `call:<module>`, or the action) of the steps that ran, decisions
+    left out."""
+    picks = picks or {}
+    steps = mod["steps"]
+    at = {s["id"]: i for i, s in enumerate(steps)}
+    out, i = [], 0
+    while i < len(steps) and limit:
+        limit -= 1
+        st = steps[i]
+        if st["action"] != "decision":
+            out.append(st["locator"][4:] if st.get("locator") else "call:" + st["module"] if st["action"] == "call"
+                       else st["action"])
+            i += 1
+            continue
+        when = next((w for k, w in picks.items() if k in st["description"]),
+                    "true" if st["condition"] == "always" else "false" if st["condition"].startswith("failed:")
+                    else "true")
+        goto = next(b["goto"] for b in st["branches"] if b["when"] == when)
+        if goto == "end":
+            break
+        i = i + 1 if goto == "next" else at[goto]
+    return out
+
+
 def errors(doc):
     return [f for f in validate_contract.validate_stepdoc(doc) if f.severity == "error"]
 
@@ -134,11 +162,14 @@ class ConvertTests(Case):
         hops = [("Read Banner", "Check Banner"), ("Check Banner", "Click Yes"), ("Check Banner", "Click No")]
         p = self.put("WF_Branch.psw", make_psw("WF_Branch", steps, hops=hops))
         doc, findings = p2s.convert(p)
-        st = doc["modules"][0]["steps"]
-        self.assertEqual([s["action"] for s in st], ["get_value", "decision", "click", "click"])
-        d = st[1]
-        self.assertEqual(d["branches"], [{"when": "true", "goto": st[2]["id"]}, {"when": "false", "goto": st[3]["id"]}])
+        m = doc["modules"][0]
+        d = next(s for s in m["steps"] if s["action"] == "decision" and "Check Banner" in s["description"])
+        by_loc = {s.get("locator"): s["id"] for s in m["steps"]}
+        self.assertEqual(d["branches"], [{"when": "true", "goto": by_loc["LOC_click_yes"]},
+                                         {"when": "false", "goto": by_loc["LOC_click_no"]}])
         self.assertIn("banner_text", d["condition"])
+        self.assertEqual(run(m, {"Check Banner": "true"}), ["read_banner", "click_yes"])
+        self.assertEqual(run(m, {"Check Banner": "false"}), ["read_banner", "click_no"])
         self.assertNotIn(SENTINEL_TEXT, json.dumps(doc))   # the compared constant is not copied
         self.assertEqual(errors(doc), [])
 
@@ -151,10 +182,13 @@ class ConvertTests(Case):
         steps = [cs, fr, click("Click Yes", "//button[@id='yes_button']"), click("Click No", "//button[@id='no_button']")]
         hops = [("Is Banner Shown", "Test Shown"), ("Test Shown", "Click Yes"), ("Test Shown", "Click No")]
         doc, _ = p2s.convert(self.put("WF_Cond.psw", make_psw("WF_Cond", steps, hops=hops)))
-        st = doc["modules"][0]["steps"]
-        self.assertEqual([s["action"] for s in st], ["decision", "click", "click"])
-        self.assertTrue(st[0]["condition"].startswith("visible:LOC_"))
-        self.assertEqual([b["goto"] for b in st[0]["branches"]], [st[1]["id"], st[2]["id"]])
+        m = doc["modules"][0]
+        d = m["steps"][0]
+        self.assertEqual(d["action"], "decision")
+        self.assertTrue(d["condition"].startswith("visible:LOC_"))
+        self.assertEqual(len([s for s in m["steps"] if s["action"] == "click"]), 2)
+        self.assertEqual(run(m, {"Is Banner Shown": "true"}), ["click_yes"])
+        self.assertEqual(run(m, {"Is Banner Shown": "false"}), ["click_no"])
         self.assertEqual(errors(doc), [])
 
     def test_executor_becomes_call(self):
@@ -311,6 +345,207 @@ class BracketPathTests(Case):
         self.assertEqual(len(doc["modules"]), 1)
         doc, findings = p2s.convert(os.path.join(d, "WF_Demo_Login.psw"))
         self.assertEqual(len(doc["modules"]), 1)
+
+
+class FlowShapeTests(Case):
+    """The Step Document read in sequence (with its gotos) must follow the workflow's control flow."""
+
+    CHECK = ("Check Banner", "FilterRows",
+             "<send_true_to>Click Yes</send_true_to><send_false_to>Click No</send_false_to>"
+             "<compare><condition><negated>N</negated><leftvalue>BannerText</leftvalue><function>=</function>"
+             "<rightvalue/><value><name>c</name><type>String</type><text>x</text></value></condition></compare>")
+
+    def conv(self, name, steps, hops):
+        doc, findings = p2s.convert(self.put(name + ".psw", make_psw(name, steps, hops=hops)))
+        self.assertEqual(errors(doc), [])
+        return doc, doc["modules"][0], findings
+
+    def read(self):
+        return gettext("Read Banner", "//div[@id='banner']", "BannerText")
+
+    def blocking(self, doc):
+        return [q["text"] for q in doc["open_questions"] if q["blocking"]]
+
+    def test_if_else_with_a_join(self):
+        steps = [self.read(), self.CHECK, click("Click Yes", "//button[@id='yes_b']"),
+                 click("Click No", "//button[@id='no_b']"), click("Click Join", "//button[@id='join_b']")]
+        hops = [("Read Banner", "Check Banner"), ("Check Banner", "Click Yes"), ("Check Banner", "Click No"),
+                ("Click Yes", "Click Join"), ("Click No", "Click Join")]
+        doc, m, _ = self.conv("WF_Diamond", steps, hops)
+        self.assertEqual(run(m, {"Check Banner": "true"}), ["read_banner", "click_yes", "click_join"])
+        self.assertEqual(run(m, {"Check Banner": "false"}), ["read_banner", "click_no", "click_join"])
+        self.assertEqual(self.blocking(doc), [])        # a plain if/else needs no question
+
+    def test_a_branch_that_reaches_an_already_placed_join(self):
+        steps = [self.read(), self.CHECK, click("Click Yes", "//button[@id='yes_b']"),
+                 click("Click Extra", "//button[@id='extra_b']"), click("Click No", "//button[@id='no_b']"),
+                 click("Click Join", "//button[@id='join_b']"), click("Click After", "//button[@id='after_b']")]
+        hops = [("Read Banner", "Check Banner"), ("Check Banner", "Click Yes"), ("Check Banner", "Click No"),
+                ("Click Yes", "Click Extra"), ("Click Extra", "Click Join"), ("Click No", "Click Join"),
+                ("Click Join", "Click After")]
+        _, m, _ = self.conv("WF_Join", steps, hops)
+        self.assertEqual(run(m, {"Check Banner": "true"}),
+                         ["read_banner", "click_yes", "click_extra", "click_join", "click_after"])
+        self.assertEqual(run(m, {"Check Banner": "false"}), ["read_banner", "click_no", "click_join", "click_after"])
+
+    def test_branches_that_never_rejoin(self):
+        steps = [self.read(), self.CHECK, click("Click Yes", "//button[@id='yes_b']"),
+                 click("Yes Done", "//button[@id='yes_d']"), click("Click No", "//button[@id='no_b']"),
+                 click("No Done", "//button[@id='no_d']")]
+        hops = [("Read Banner", "Check Banner"), ("Check Banner", "Click Yes"), ("Check Banner", "Click No"),
+                ("Click Yes", "Yes Done"), ("Click No", "No Done")]
+        _, m, _ = self.conv("WF_Split", steps, hops)
+        self.assertEqual(run(m, {"Check Banner": "true"}), ["read_banner", "click_yes", "yes_done"])
+        self.assertEqual(run(m, {"Check Banner": "false"}), ["read_banner", "click_no", "no_done"])
+
+    def test_an_error_path_cannot_be_fallen_into(self):
+        a = web("ClickStep", "Click A", "//button[@id='a_b']",
+                "<error><source_step>Click A</source_step><target_step>Handle Error</target_step></error>")
+        steps = [a, click("Click B", "//button[@id='b_b']"), click("Handle Error", "//button[@id='h_b']"),
+                 click("Notify", "//button[@id='n_b']")]
+        hops = [("Click A", "Click B"), ("Click A", "Handle Error"), ("Handle Error", "Notify")]
+        doc, m, _ = self.conv("WF_Err", steps, hops)
+        self.assertEqual(run(m), ["click_a", "click_b"])                              # success: no handler
+        self.assertEqual(run(m, {"Click A": "true"}), ["click_a", "handle_error", "notify"])   # failure
+        d = next(s for s in m["steps"] if s["action"] == "decision")
+        self.assertTrue(d["condition"].startswith("failed:" + m["steps"][0]["id"]))
+        self.assertTrue(any(d["id"] in q for q in self.blocking(doc)), "the error decision needs a blocking question")
+
+    def test_a_step_that_fans_out_is_a_question_not_a_layout(self):
+        steps = [click("Click A", "//button[@id='a_b']"), click("Click B", "//button[@id='b_b']"),
+                 click("Click C", "//button[@id='c_b']")]
+        doc, m, _ = self.conv("WF_Fan", steps, [("Click A", "Click B"), ("Click A", "Click C")])
+        self.assertEqual(run(m), ["click_a", "click_b"])          # C is not run as if it followed B
+        c = next(s for s in m["steps"] if s.get("locator") == "LOC_click_c")
+        self.assertTrue(any(c["id"] in q for q in self.blocking(doc)))
+
+    def test_a_loop_back_is_a_question(self):
+        steps = [click("Click Start", "//button[@id='s_b']"), click("Click A", "//button[@id='a_b']"),
+                 ("Check Banner", "FilterRows",
+                 "<send_true_to>Click A</send_true_to><send_false_to>Click Done</send_false_to><compare><condition>"
+                 "<leftvalue>BannerText</leftvalue><function>=</function><rightvalue/><value><text>x</text></value>"
+                 "</condition></compare>"), click("Click Done", "//button[@id='d_b']")]
+        doc, m, _ = self.conv("WF_Back", steps, [("Click Start", "Click A"), ("Click A", "Check Banner"),
+                                                  ("Check Banner", "Click A"), ("Check Banner", "Click Done")])
+        d = next(s for s in m["steps"] if s["action"] == "decision")
+        self.assertEqual(d["branches"][0]["goto"], m["steps"][1]["id"])          # the true branch goes back to A
+        self.assertEqual(run(m, {"Check Banner": "false"}), ["click_start", "click_a", "click_done"])
+        self.assertTrue(any(d["id"] in q for q in self.blocking(doc)), "a loop back needs a bound")
+
+    def test_a_jump_across_the_split_of_a_long_module_is_a_question(self):
+        names = ["Click %03d" % i for i in range(120)]
+        steps = [click(n, "//button[@id='b%s']" % chr(97 + i % 26)) for i, n in enumerate(names)]
+        steps.insert(2, ("Check Far", "FilterRows", "<send_true_to>Click 003</send_true_to>"
+                         "<send_false_to>Click 110</send_false_to><compare><condition><leftvalue>X</leftvalue>"
+                         "<function>=</function><rightvalue/><value><text>x</text></value></condition></compare>"))
+        hops = [("Click 000", "Click 001"), ("Click 001", "Check Far"), ("Check Far", "Click 003"),
+                ("Check Far", "Click 110")] + list(zip(names[3:], names[4:]))
+        doc, _ = p2s.convert(self.put("WF_Far.psw", make_psw("WF_Far", steps, hops=hops)))
+        self.assertEqual(errors(doc), [])
+        ids = [m["id"] for m in doc["modules"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertTrue(len(ids) >= 2)
+        self.assertTrue(any("split" in q for q in self.blocking(doc)))
+
+    def test_part_module_ids_never_collide_with_other_modules(self):
+        names = ["Click %03d" % i for i in range(120)]
+        steps = [click(n, "//button[@id='b%s']" % chr(97 + i % 26)) for i, n in enumerate(names)]
+        self.put("WF_Long.psw", make_psw("WF_Long", steps, hops=list(zip(names, names[1:]))))
+        self.put("WF_Long_Part_2.psw", make_psw("WF_Long_Part_2", [click("Click Z", "//button[@id='z_b']")]))
+        doc, _ = p2s.convert(self.tmp)
+        ids = [m["id"] for m in doc["modules"]]
+        self.assertEqual(len(ids), len(set(ids)), ids)
+        self.assertEqual(errors(doc), [])
+
+
+class RobustnessTests(Case):
+    def wait_doc(self, delay):
+        w = web("WaitUntil", "Wait Banner", "//div[@id='banner_w']",
+                "<expectedCondition>ElementPresent</expectedCondition><delay>%s</delay>" % delay)
+        return p2s.convert(self.put("WF_Wait.psw", make_psw("WF_Wait", [w])))
+
+    def test_non_numeric_wait_delay_defaults_to_30_seconds_with_a_note(self):
+        for delay in ("${Wait_Time}", "zz-garbage-sentinel", "0", ""):
+            doc, findings = self.wait_doc(delay)
+            self.assertEqual([f for f in findings if f.severity == "error"], [], delay)
+            st = doc["modules"][0]["steps"][0]
+            self.assertEqual((st["action"], st["timeout_s"]), ("wait", 30), delay)
+            self.assertIn("default 30 s", st["description"], delay)
+            self.assertNotIn("zz-garbage-sentinel", json.dumps(doc))
+
+    def test_a_numeric_wait_delay_is_kept_without_a_note(self):
+        doc, _ = self.wait_doc("45")
+        st = doc["modules"][0]["steps"][0]
+        self.assertEqual(st["timeout_s"], 45)
+        self.assertNotIn("default 30 s", st["description"])
+
+    def test_an_unexpected_crash_is_a_pw0_error_without_values(self):
+        p = self.put("WF_Demo_Login.psw", Case.login_psw(self))
+        out = os.path.join(self.tmp, "step-document.json")
+
+        def boom(*a, **k):
+            raise ValueError("zz-crash-sentinel-77 in /some/path")
+        old = p2s.Conv.build
+        p2s.Conv.build = boom
+        try:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = p2s.main([p, "--out", out])
+        finally:
+            p2s.Conv.build = old
+        self.assertEqual(code, 1)
+        self.assertIn("PW0 error", buf.getvalue())
+        self.assertIn("ValueError", buf.getvalue())
+        self.assertNotIn("zz-crash-sentinel-77", buf.getvalue())
+        self.assertFalse(os.path.exists(out))
+
+    def test_page_scroll_with_a_failed_locator_is_custom_with_a_question(self):
+        s = web("PageScroll", "Scroll Down", "${Internal.Entry.Current.Directory}//div")
+        doc, _ = p2s.convert(self.put("WF_Scroll.psw", make_psw("WF_Scroll", [s])))
+        st = doc["modules"][0]["steps"][0]
+        self.assertEqual(st["action"], "custom")
+        self.assertTrue(any(st["id"] in q["text"] and q["blocking"] for q in doc["open_questions"]))
+
+    def test_page_scroll_without_a_locator_stays_a_scroll(self):
+        s = ("Scroll Page", "PageScroll", "<criteria></criteria><value></value>")
+        doc, _ = p2s.convert(self.put("WF_Scroll2.psw", make_psw("WF_Scroll2", [s])))
+        self.assertEqual([x["action"] for x in doc["modules"][0]["steps"]], ["scroll"])
+
+    def test_an_odd_condition_text_is_custom_and_never_echoed(self):
+        cs = ("Is Odd", "ConditionsStep", "<criteria>X-Path</criteria><value>//div[@id='odd_d']</value>"
+                                        "<conditions>zz-cond-sentinel-91!</conditions><output>Shown</output>")
+        doc, _ = p2s.convert(self.put("WF_Odd2.psw", make_psw("WF_Odd2", [cs])))
+        self.assertEqual(doc["modules"][0]["steps"][0]["action"], "custom")
+        self.assertNotIn("zz-cond-sentinel-91", json.dumps(doc))
+        self.assertEqual(errors(doc), [])
+
+
+class SecretVariableTests(Case):
+    def params(self, doc):
+        return {p["name"]: p for p in doc["process"]["parameters"]}
+
+    def test_a_variable_typed_into_a_password_field_is_secret(self):
+        steps = [settext("Type Entry", "//input[@type='password']", "${Pwd}")]
+        doc, _ = p2s.convert(self.put("WF_Pw.psw", make_psw("WF_Pw", steps, params=[("Pwd", "")])))
+        p = self.params(doc)["pwd"]
+        self.assertTrue(p["secret"])
+        self.assertEqual(p["type"], "credential")
+
+    def test_a_variable_in_a_field_named_for_a_secret_is_secret(self):
+        steps = [settext("WSV_Passcode", "//input[@id='pc_box']", "${Passcode}")]
+        doc, _ = p2s.convert(self.put("WF_Pc.psw", make_psw("WF_Pc", steps, params=[("Passcode", "")])))
+        self.assertTrue(self.params(doc)["passcode"]["secret"])
+
+    def test_an_ordinary_variable_stays_plain(self):
+        steps = [settext("Type User", "//input[@id='user_box']", "${Portal_User}")]
+        doc, _ = p2s.convert(self.put("WF_U.psw", make_psw("WF_U", steps, params=[("Portal_User", "")])))
+        self.assertFalse(self.params(doc)["portal_user"]["secret"])
+
+    def test_the_declared_secret_flag_survives(self):
+        raw = make_psw("WF_D", [settext("Type User", "//input[@id='user_box']", "${Portal_User}")],
+                       params=[("Portal_User", "")]).replace("<secret>N</secret>", "<secret>Y</secret>")
+        doc, _ = p2s.convert(self.put("WF_D.psw", raw))
+        self.assertTrue(self.params(doc)["portal_user"]["secret"])
 
 
 class CliTests(Case):

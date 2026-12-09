@@ -89,16 +89,31 @@ names are not confirmed against samples of that family.
 
 - **Parameter defaults**: never read into the output. `secret` is kept (`type: credential`, `secret: true`).
 - Typed texts, selection values, the start URL: replaced by `${parameter}` (a typed text into a password field, or a
-  name that says password / code / token / otp / secret, is a secret parameter).
+  name that says password / code / token / otp / secret, is a secret parameter). The same rule applies when the text is a
+  workflow variable (`${Pwd}` typed into a password field makes the parameter `pwd` secret, and so does a field name
+  like `Passcode`).
 - Compared constants of `FilterRows`, case values of `SwitchCase`, SQL, script and Java source, mail bodies: not
   copied. The decision condition shows `<constant>` instead.
-- `WaitUntil` timeouts that are not a plain number become 30 s, and the step description says so.
+- `WaitUntil` timeouts that are not a plain number become 30 s, and the step description says so (the delay text is
+  never copied or echoed).
 
 ## Steps, ids and questions
 
-- Steps are in hop order from the start step (depth first, first hop first, a Filter Rows true branch before its
-  false branch, error hops last). A step reached only through an error hop says "error path of <step>" in its
-  description. Steps no hop reaches are skipped (`PW3` warn).
+- Steps are laid out so that **reading them in sequence, following each decision's `goto`, runs the workflow's
+  control flow** (the Java generator turns step-id gotos into structured `if`/`else`). Each region of the graph is
+  ordered so a join comes after every branch that reaches it (a decision's `true` branch first). A step falls
+  through to the next step only when that step is where its hop goes; otherwise an explicit jump follows it: an
+  unconditional `decision` (`condition` `always`, one branch `when` `true`) whose `goto` is the target step id, or
+  `end` when the flow stops there. A decision always names both targets by step id (`end` when a branch leads
+  nowhere); it never relies on `next`. Steps no hop reaches are skipped (`PW3` warn).
+- An **error hop** is a `decision` straight after the failing step: `condition` `failed:<step id>`, `true` goes to the
+  error block, `false` is `next`. The error block is placed after the main path (behind an `end` jump), so a
+  successful run cannot fall into it.
+- Shapes the Step Document cannot say get a **blocking `Q-`** naming the decision or step ids, never a silent layout:
+  error decisions (confirm the routing and what the handler returns), steps that no decision or jump leads to (a
+  plain step that fans out to several hops, a second start step, an error target of a step that is not represented),
+  jumps back to an earlier step (a loop: needs a bound), and jumps across the split of a long module.
+- A `WaitUntil` delay that is not a plain number (a variable, text, zero) becomes 30 s and the description says so.
 - Ids are `MOD_<snake>.S010...`; a module of more than 99 steps is chained into `_part_<n>` modules with a `call`.
 - Module id = the file name without `WF_` / `PR_`, snake_case. Module `role`: `portal` when a step has a locator,
   else `db`, `api`, `mail`, `file` by the first such action, else `orchestration`.
@@ -117,7 +132,7 @@ names. The document stays `draft` until the owner reviews it.
 
 | Code | Severity | Meaning |
 |---|---|---|
-| `PW0` | error | the input cannot be read, no .psw/.psp found, or ps-workflow-standards is not installed |
+| `PW0` | error | the input cannot be read, no .psw/.psp found, ps-workflow-standards is not installed, or the conversion failed unexpectedly (the exception type is named, never its message) |
 | `PW1` | error | sealed file: unseal a copy with `epic-referral-bots/scripts/unseal_copy.py`, convert the copy |
 | `PW2` | info | step type with no Step Document action, emitted as `custom` |
 | `PW3` | warn | step no hop reaches, skipped |

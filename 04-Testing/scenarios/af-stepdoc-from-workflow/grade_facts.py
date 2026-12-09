@@ -237,7 +237,7 @@ def grade(run, stage):
         params = (doc.get("process") or {}).get("parameters", [])
         secret = [p for p in params if isinstance(p, dict) and p.get("secret") is True]
         leaky = [p.get("name") for p in params if isinstance(p, dict) and p.get("secret") is not True
-                 and re.search(r"(?i)password|seed|token|secret", str(p.get("name")))]
+                 and re.search(r"(?i)password|passcode|seed|token|secret", str(p.get("name")))]
         check(len(secret) >= 2 and not leaky,
               "d1 secret parameters stay secret (the password and the authenticator seed)",
               "secret parameters: %d; non-secret names that look secret: %s" % (len(secret), leaky or "none"))

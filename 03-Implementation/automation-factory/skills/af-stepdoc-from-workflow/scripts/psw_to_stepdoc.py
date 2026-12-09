@@ -9,14 +9,15 @@ Input must be PLAIN XML. A sealed file is refused (PW1): make a readable copy wi
 epic-referral-bots/scripts/unseal_copy.py and convert the copy; the original is never touched. The loader is
 ps-workflow-standards (flowmodel, psxml), found in <AF_SKILLS_HOME or ~/.claude/skills>; it is only read.
 
-What it writes: one module per .psw (a .psp gives the `flow` from its hops), steps in hop order from the start step,
+What it writes: one module per .psw (a .psp gives the `flow` from its hops), steps laid out so that reading them in sequence (and following decision gotos) runs the workflow's flow:
+explicit jumps after a branch, error hops as `failed:<id>` decisions, blocking questions for shapes it cannot say.
 FilterRows / ConditionsStep -> decision, WorkflowExecutor -> call, web-gui steps -> click / set_value / get_value /
 select_option / wait / scroll with locators (frame switches become locator `frames`), unknown step types -> custom.
 Nothing recorded is copied: typed texts, URLs, compared constants and parameter defaults are dropped (a typed text
 or start URL becomes a ${parameter}); data literals inside XPaths follow the intake rule (parameterized or the
 strategy is dropped). Parameters keep `secret`.
 
-Findings (`<CODE> <severity> <path>: <message>`): PW0 error unreadable input / loader missing; PW1 error sealed;
+Findings (`<CODE> <severity> <path>: <message>`): PW0 error unreadable input / loader missing / unexpected failure (type only); PW1 error sealed;
 PW2 info step type with no Step Document action (-> custom); PW3 warn unreachable step skipped; PW4 warn called
 workflow not in the converted set (-> custom); PW5 info housekeeping step not represented. Exit 0 clean (only infos),
 1 any error (nothing written), 2 warnings only (file written). Output is counts only, never content.
@@ -158,6 +159,7 @@ class Conv:
         self.modules = []
         self.called = set()
         self.module_of = {}                 # stem.lower() -> module id
+        self.mod_ids = set()                # every module id in use (base ids and part ids)
         self.sources = []
 
     # -------------------------------------------------------------- parameters
@@ -190,7 +192,7 @@ class Conv:
         self.ae_names[key] = name
         return self.register_param(name, secret, required, description)
 
-    def ref_to_param(self, text, mod):
+    def ref_to_param(self, text, mod, secret=False):
         """`${name}` / `%%name%%` references in `text` become ${parameter}; None when it names an Internal variable."""
         bad = []
 
@@ -202,17 +204,17 @@ class Conv:
             sn = pname(SCOPE_RE.sub("", ref))
             if sn in mod["outputs_so_far"]:
                 return "${%s}" % sn
-            return "${%s}" % self.ae_param(ref)
+            return "${%s}" % self.ae_param(ref, secret=secret)
         out = VAR_RE.sub(sub, text)
         return None if bad else out
 
     def text_param(self, text, label, mod, hint=""):
         """The ${parameter} that stands for a typed text. Recorded literals are never copied."""
         t = (text or "").strip()
+        secret = bool(SECRET_RE.search(snake(label))) or bool(PW_XPATH_RE.search(hint))
         m = VAR_RE.fullmatch(t)
         if m and not (m.group(1) or m.group(2) or "").strip().startswith("Internal."):
-            return self.ref_to_param(t, mod)
-        secret = bool(SECRET_RE.search(snake(label))) or bool(PW_XPATH_RE.search(hint))
+            return self.ref_to_param(t, mod, secret)       # a variable typed into a secret field is a secret too
         return "${%s}" % self.fresh_param(snake(label) or "typed_value", secret, "typed input; recorded value removed")
 
     def portal_url(self, url, mod):
@@ -309,58 +311,134 @@ class Conv:
         starts = [n for n in flow.order if n and n in nodes and not [h for h in flow.inc(n) if h.src in nodes]
                   and (succ(n) or len(nodes) == 1)]
         self.consumed = set()
-        seq, seen = [], set()
-        stack = [(s, (), None) for s in reversed(starts)]
-        while stack:
-            n, frames, errsrc = stack.pop()
-            if n in seen:
-                continue
-            seen.add(n)
-            steps, out_frames = self.handle(flow.nodes[n], frames, mod, flow, rel)
-            seq.append((n, steps, errsrc))
-            for h in reversed(succ(n)):
-                stack.append((h.dst, out_frames, errsrc or (n if h.kind == "error" else None)))
+
+        # 1. handle every reachable node, main path first; error targets and extra fan-out targets after it
+        hs, kids, errto, branching = {}, {}, {}, {}      # node -> steps / placement successors / error target / is a decision
+        queue, roots, detached = [], [], []              # (node, frames, kind); region roots; roots no decision leads to
+
+        def visit(root, frames):
+            stack = [(root, frames)]
+            while stack:
+                n, fr = stack.pop()
+                if n in hs:
+                    continue
+                was = n in self.consumed
+                steps, out = self.handle(nodes[n], fr, mod, flow, rel)
+                hs[n] = steps
+                branching[n] = was or bool(steps and steps[-1]["action"] == "decision")
+                normal = [h.dst for h in succ(n) if h.kind != "error"]
+                errs = [h.dst for h in succ(n) if h.kind == "error"]
+                if not branching[n] and len(normal) > 1:      # a plain step with several hops: no decision says which
+                    queue.extend((d, out, "fan") for d in normal[1:])
+                    normal = normal[:1]
+                if errs and steps:
+                    errto[n] = errs[0]
+                    queue.append((errs[0], out, "err"))
+                    errs = errs[1:]
+                queue.extend((d, out, "fan") for d in errs)
+                kids[n] = normal
+                for d in reversed(normal):
+                    stack.append((d, out))
+        for k, s0 in enumerate(starts):
+            if s0 not in hs:
+                roots.append(s0)
+                if k:
+                    detached.append(s0)
+                visit(s0, ())
+        qi = 0
+        while qi < len(queue):
+            d, fr, kind = queue[qi]
+            qi += 1
+            if d not in hs:
+                roots.append(d)
+                if kind == "fan":
+                    detached.append(d)
+                visit(d, fr)
         for n in flow.order:
-            if n and n in nodes and n not in seen:
+            if n and n in nodes and n not in hs:
                 self.add_finding("PW3", "warn", "%s#%s" % (rel, n), "unreachable step skipped (%s)" % nodes[n].type)
-        # flatten, number, split long modules
-        flat_steps = []
-        for n, steps, errsrc in seq:
-            for st in steps:
-                if errsrc:
-                    st["description"] = one_line("error path of %s: %s" % (errsrc, st.get("description", "")), 200)
-                flat_steps.append((n, st))
+
+        # 2. order: reverse post-order per region, so a join comes after every branch that reaches it
+        seen, seq = set(), []
+        for r in roots:
+            if r in seen:
+                continue
+            seen.add(r)
+            post, stack = [], [(r, iter(reversed(kids[r])))]
+            while stack:
+                n, it = stack[-1]
+                for c in it:
+                    if c not in seen and c in hs:
+                        seen.add(c)
+                        stack.append((c, iter(reversed(kids[c]))))
+                        break
+                else:
+                    post.append(n)
+                    stack.pop()
+            seq += post[::-1]
+        emit = [n for n in seq if hs[n]]
+
+        def target_of(n):
+            """The first node that has steps on the way from n along the normal hops, or None (the flow ends)."""
+            guard = 0
+            while n is not None and guard < 500:
+                if hs.get(n):
+                    return n
+                n = kids[n][0] if kids.get(n) else None
+                guard += 1
+            return None
+
+        # 3. steps in that order; the sequence is only ever entered by falling through, a decision's goto, or a jump
+        flat_steps = []                                  # (node, step, role)
+        for i, n in enumerate(emit):
+            flat_steps += [(n, st, "own") for st in hs[n]]
+            if n in errto:
+                flat_steps.append((n, {"id": "", "action": "decision", "condition": "", "reqs": [],
+                                       "_failed": hs[n][-1], "description": one_line("error path of %s" % n, 80),
+                                       "branches": [{"when": "true", "goto": Ref(errto[n])},
+                                                    {"when": "false", "goto": "next"}]}, "err"))
+            if not branching[n]:
+                t = target_of(kids[n][0]) if kids[n] else None
+                if t != (emit[i + 1] if i + 1 < len(emit) else None):
+                    flat_steps.append((n, {"id": "", "action": "decision", "condition": "always", "reqs": [],
+                                           "description": one_line("after %s: explicit jump" % n, 80),
+                                           "branches": [{"when": "true", "goto": Ref(t) if t is not None else "end"}]},
+                                       "jump"))
         chunk = MAX_STEPS - 1
         parts = [flat_steps[i:i + chunk] for i in range(0, len(flat_steps), chunk)] or [[]]
         if len(flat_steps) <= MAX_STEPS:
             parts = [flat_steps]
-        ids = [mid] + [unique("%s_part_%d" % (mid, k), set()) for k in range(2, len(parts) + 1)]
+        ids = [mid]
+        for k in range(2, len(parts) + 1):
+            ids.append(unique("%s_part_%d" % (mid, k), self.mod_ids))
+            self.mod_ids.add(ids[-1])
         first_id = {}
         for pi, part in enumerate(parts):
-            for si, (n, st) in enumerate(part):
+            for si, (n, st, role) in enumerate(part):
                 st["id"] = "%s.S%03d" % (ids[pi], (si + 1) * 10)
-                first_id.setdefault(n, st["id"])
+                if role == "own":
+                    first_id.setdefault(n, st["id"])
+        for _, st, role in flat_steps:
+            if role == "err":
+                st["condition"] = "failed:%s" % st.pop("_failed")["id"]
 
         def resolve(node):
-            guard = 0
-            while node is not None and guard < 500:
-                if node in first_id:
-                    return first_id[node]
-                nxt = [h for h in succ(node) if h.kind != "error"]
-                node = nxt[0].dst if nxt else None
-                guard += 1
-            return "end"
+            t = target_of(node)
+            return first_id[t] if t is not None else "end"
         out = []
         for pi, part in enumerate(parts):
-            steps = [st for _, st in part]
+            steps = [st for _, st, _ in part]
             for st in steps:
                 for b in st.get("branches", []):
                     if isinstance(b["goto"], Ref):
                         b["goto"] = resolve(b["goto"].node)
-            if pi + 1 < len(parts):
+            last = steps[-1] if steps else None
+            if pi + 1 < len(parts) and not (last["action"] == "decision"
+                                            and all(b["goto"] != "next" for b in last["branches"])):
                 steps.append({"id": "%s.S%03d" % (ids[pi], (len(steps) + 1) * 10), "action": "call",
                               "module": ids[pi + 1], "reqs": [], "description": "continues in the next part"})
             out.append((ids[pi], steps))
+        self.flow_questions(mid, out, [first_id[target_of(d)] for d in detached if target_of(d)])
         modules = []
         for pi, (pid, steps) in enumerate(out):
             outs = [s["output"] for s in steps if s.get("output")]
@@ -376,14 +454,43 @@ class Conv:
                             "inputs": refs, "outputs": outs, "on_error": "abort", "steps": steps})
         customs = [(s["id"], s.get("_why", "")) for _, steps in out for s in steps if s["action"] == "custom"]
         if customs:
-            shown = ", ".join(c for c, _ in customs[:12]) + (" and %d more" % (len(customs) - 12)
-                                                              if len(customs) > 12 else "")
             self.questions.append(("%s: %d custom step(s) (%s) have no Step Document action; what does each do and "
-                                   "how should it be rebuilt?" % (mid, len(customs), shown), True))
+                                   "how should it be rebuilt?" % (mid, len(customs), self.listed([c for c, _ in customs])),
+                                   True))
         for m in modules:
             for s in m["steps"]:
                 s.pop("_why", None)
         return modules
+
+    @staticmethod
+    def listed(ids, limit=12):
+        return ", ".join(ids[:limit]) + (" and %d more" % (len(ids) - limit) if len(ids) > limit else "")
+
+    def flow_questions(self, mid, parts, detached):
+        """Blocking questions for every shape of control flow the Step Document cannot say by itself."""
+        where = {st["id"]: (pi, si) for pi, (_, steps) in enumerate(parts) for si, st in enumerate(steps)}
+        errs, cross, back = [], [], []
+        for pi, (_, steps) in enumerate(parts):
+            for si, st in enumerate(steps):
+                if st["action"] == "decision" and st["condition"].startswith("failed:"):
+                    errs.append(st["id"])
+                for b in st.get("branches", []):
+                    t = where.get(b["goto"])
+                    kind = None if t is None else cross if t[0] != pi else back if t[1] <= si else None
+                    if kind is not None and st["id"] not in kind:
+                        kind.append(st["id"])
+        for ids, text in (
+                (errs, "%s: decision(s) %s route a failing step to its error path (`failed:<step id>`); confirm each "
+                       "failure is routed as shown and what the handler returns (end, abort or carry on)"),
+                (detached, "%s: step(s) %s are reached by no decision or jump (the step before them fans out to several "
+                           "steps, or only an error hop leads there); say when each runs (in parallel, afterwards, or "
+                           "on which condition)"),
+                (back, "%s: decision(s) %s jump back to an earlier step (a loop); give the bound (maximum passes) and "
+                       "the exit condition"),
+                (cross, "%s: decision(s) %s jump across the split of this long module into parts; restructure the "
+                        "module or confirm the jump")):
+            if ids:
+                self.questions.append((text % (mid, self.listed(ids)), True))
 
     @staticmethod
     def role(steps):
@@ -431,10 +538,6 @@ class Conv:
             return [self.custom(node, rel, "script or Java logic to review", pw2=False)], frames
         return [self.custom(node, rel, "no mapping for this type", pw2=True)], frames
 
-    def _loc_or_custom(self, node, kind, value, frames, mod, rel, base=None, label=None):
-        lid, why = self.locator(base or node.name, kind, value, frames, label or node.name, rel, mod)
-        return lid, why
-
     def _fail(self, node, why, mod, rel, frames):
         st = self.custom(node, rel, why, pw2=False)
         if "frame" in why:
@@ -459,14 +562,18 @@ class Conv:
     h_UrlNavigationStep = h_BeginStep
 
     def h_ClickStep(self, node, frames, mod, flow, rel):
-        lid, why = self._loc_or_custom(node, node.text("criteria"), node.text("value"), frames, mod, rel)
+        lid, why = self.locator(node.name, node.text("criteria"), node.text("value"), frames, node.name, rel, mod)
         if lid is None:
             return self._fail(node, why, mod, rel, frames)
         return [self.step("click", node, locator=lid)], frames
 
     def h_PageScroll(self, node, frames, mod, flow, rel):
-        lid, _ = self._loc_or_custom(node, node.text("criteria"), node.text("value"), frames, mod, rel)
-        return [self.step("scroll", node, **({"locator": lid} if lid else {}))], frames
+        if not node.text("value"):                         # no locator given: the page itself is scrolled
+            return [self.step("scroll", node)], frames
+        lid, why = self.locator(node.name, node.text("criteria"), node.text("value"), frames, node.name, rel, mod)
+        if lid is None:
+            return self._fail(node, why, mod, rel, frames)
+        return [self.step("scroll", node, locator=lid)], frames
 
     def h_SetTextStep(self, node, frames, mod, flow, rel):
         out = []
@@ -519,7 +626,7 @@ class Conv:
         return n
 
     def h_DropDownSelectionStep(self, node, frames, mod, flow, rel):
-        lid, why = self._loc_or_custom(node, node.text("criteria"), node.text("value"), frames, mod, rel)
+        lid, why = self.locator(node.name, node.text("criteria"), node.text("value"), frames, node.name, rel, mod)
         if lid is None:
             return self._fail(node, why, mod, rel, frames)
         v = self.text_param(node.text("selectionValue"), snake(node.name) + "_choice", mod)
@@ -527,22 +634,26 @@ class Conv:
 
     def h_WaitUntil(self, node, frames, mod, flow, rel):
         cond = WAIT_COND.get(flat(node.text("expectedCondition")))
-        lid, why = self._loc_or_custom(node, node.text("criteria"), node.text("value"), frames, mod, rel)
+        lid, why = self.locator(node.name, node.text("criteria"), node.text("value"), frames, node.name, rel, mod)
         if lid is None or cond is None:
             return self._fail(node, why or "wait condition not mapped", mod, rel, frames)
-        d = node.text("delay")
-        secs = int(d) if re.fullmatch(r"\d{1,4}", d or "") and int(d) > 0 else 30
-        note = "" if secs == int(d or 0) else " (timeout not read from the workflow: default 30 s, confirm)"
+        d = (node.text("delay") or "").strip()
+        read = bool(re.fullmatch(r"\d{1,4}", d)) and int(d) > 0
+        secs = int(d) if read else 30
+        note = "" if read else " (timeout not read from the workflow: default 30 s, confirm)"
         return [self.step("wait", node, locator=lid, condition=cond, timeout_s=secs,
                           description=one_line(node.name, 80) + note)], frames
 
     def h_ConditionsStep(self, node, frames, mod, flow, rel):
-        lid, why = self._loc_or_custom(node, node.text("criteria"), node.text("value"), frames, mod, rel)
+        lid, why = self.locator(node.name, node.text("criteria"), node.text("value"), frames, node.name, rel, mod)
         if lid is None:
             return self._fail(node, why, mod, rel, frames)
-        word = flat(node.text("conditions"))
+        raw = node.text("conditions") or ""
         word = {"isdisplayed": "visible", "isselected": "selected", "isenabled": "enabled",
-                "ispresent": "present", "isclickable": "clickable"}.get(word, snake(node.text("conditions")) or "present")
+                "ispresent": "present", "isclickable": "clickable"}.get(flat(raw))
+        if word is None and raw.strip() and not WORD_RE.fullmatch(raw.strip()):
+            return self._fail(node, "condition type not mapped", mod, rel, frames)
+        word = word or snake(raw) or "present"
         cond = "%s:%s" % (word, lid)
         outf = node.text("output")
         hs = [h for h in flow.out(node.name) if h.dst in flow.nodes and h.kind != "error"]
@@ -643,7 +754,7 @@ def _load(files, root, fm, px, conv):
     """{path: Flow} for the files; a sealed file is PW1, an unreadable one PW0 (no absolute path is printed)."""
     flows = collections.OrderedDict()
     for p in files:
-        rel = os.path.relpath(p, root).replace(os.sep, "/") if os.path.isdir(root) else os.path.basename(p)
+        rel = os.path.relpath(p, root).replace(os.sep, "/")
         try:
             flows[p] = fm.load(p)
         except px.SealedFileError:
@@ -667,7 +778,16 @@ def _calls(flow):
 
 
 def convert(path):
-    """(step document dict, findings). A sealed or unreadable input gives ({}, findings with an error)."""
+    """(step document dict, findings). A sealed or unreadable input gives ({}, findings with an error); so does any
+    unexpected failure (PW0, the exception type only: a message could carry a recorded value)."""
+    try:
+        return _convert(path)
+    except Exception as e:  # noqa: BLE001
+        return {}, [Finding("PW0", "error", os.path.basename(path) or "input",
+                            "conversion failed unexpectedly (%s); nothing written" % type(e).__name__)]
+
+
+def _convert(path):
     try:
         fm, px = _ps()
     except PsMissing as e:
@@ -712,6 +832,7 @@ def convert(path):
         mids.append(mid)
         conv.module_of.setdefault(stem_of(p).lower(), mid)
     rels = {p: (os.path.relpath(p, root).replace(os.sep, "/")) for p in flows}
+    conv.mod_ids = set(mids)
     for p, f in psps:
         conv.declare(f)
     for (p, f), mid in zip(psws, mids):
@@ -823,12 +944,13 @@ def main(argv=None):
         return print_findings(findings) or 1
     if a.project:
         doc["meta"]["project"] = doc["process"]["name"] = a.project
-    bad = [f for f in validate_contract.validate_stepdoc(doc) if f.severity == "error"]
+    issues = validate_contract.validate_stepdoc(doc)
+    bad = [f for f in issues if f.severity == "error"]
     if bad:
         print_findings(findings + bad)
         print("PW7 error %s: generated step document is invalid; nothing written" % os.path.basename(a.out))
         return 1
-    warn = [f for f in validate_contract.validate_stepdoc(doc) if f.severity == "warn"]
+    warn = [f for f in issues if f.severity == "warn"]
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     afcore.dump_json(a.out, doc)
     if a.md:

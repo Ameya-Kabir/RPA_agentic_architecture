@@ -176,6 +176,16 @@ class GradeFactsStepdocTests(unittest.TestCase):
         self.write_doc(d)
         self.assertEqual(self.status(2)["d1"], "FAIL")
 
+    def test_stage2_passcode_must_be_secret(self):
+        self.stage2()
+        d = self.doc()
+        names = [p["name"] for p in d["process"]["parameters"]]
+        self.assertIn("passcode", names)                     # the converter marks it secret: a variable typed into it
+        self.assertTrue(next(p for p in d["process"]["parameters"] if p["name"] == "passcode")["secret"])
+        next(p for p in d["process"]["parameters"] if p["name"] == "passcode")["secret"] = False
+        self.write_doc(d)
+        self.assertEqual(self.status(2)["d1"], "FAIL")
+
     def test_stage2_custom_without_question(self):
         self.stage2()
         d = self.doc()
