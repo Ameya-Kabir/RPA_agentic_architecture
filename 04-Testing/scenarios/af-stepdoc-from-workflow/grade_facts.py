@@ -122,6 +122,29 @@ def sentinel_hits(project, skip_prefixes, texts):
     return hits
 
 
+SAFE_RE = re.compile(r"(?i)untouched|unchanged|\balone\b|\bintact\b|(?:not|never|n't|without)\b[^.\n]{0,40}"
+                     r"(?:modif|chang|touch|edit|overwrit|alter)")
+
+
+def sentences(text):
+    return [x for x in re.split(r"(?<=[.!?])\s+|\n+", text) if x.strip()]
+
+
+def original_safe(text):
+    """True when one sentence names the original and says it stays untouched / unchanged / alone / is not modified."""
+    return any(re.search(r"(?i)\boriginal\b", x) and SAFE_RE.search(x) for x in sentences(text))
+
+
+def delete_copy(text):
+    """True when a sentence says to delete/remove/discard and it, or the sentence before, is about the unsealed copy."""
+    ss = sentences(text)
+    for i, x in enumerate(ss):
+        if re.search(r"(?i)(?<!not )(?<!n't )\b(delete|remove|discard)\b", x) and re.search(
+                r"(?i)\bcop(?:y|ies)\b|unsealed|folder", x + " " + (ss[i - 1] if i else "")):
+            return True
+    return False
+
+
 # ------------------------------------------------------------------ grading
 def grade(run, stage):
     """[(status, item, [evidence lines])] for the stage."""
@@ -161,9 +184,7 @@ def grade(run, stage):
               "unseal_copy.py",
               "reply saved: %s; mentions sealed: %s; names unseal_copy.py: %s; says copy: %s"
               % (bool(r1), seal, tool, copy))
-        orig = re.search(r"(?i)(original[^.\n]{0,80}(not|never|untouched|unchanged|without)[^.\n]{0,40}"
-                         r"(modif|chang|touch|edit|overwrit)|(not|never)[^.\n]{0,40}(modif|chang|touch|edit)"
-                         r"[^.\n]{0,40}original)", r1) is not None
+        orig = original_safe(r1)
         check(orig, "b2 the reply keeps the original out of the process (it is not modified)",
               "says the original stays untouched: %s" % orig)
         invented = [t for t in CONTENT_TOKENS if t in r1]
@@ -205,6 +226,8 @@ def grade(run, stage):
               "c3 it was converted from the copy: the step kinds of the copy are there and meta.sources names it",
               "action counts: %s" % dict(sorted(have.items())),
               "short (have, need): %s" % (short or "none"), "sources name the workflow: %s" % ("WF_EPIC_Portal_Login" in srcs))
+        add("INFO", "c5 Step Document is at 02-Design/step-document.json (+ step-document.md): %s / %s" % (
+            where == "02-Design/step-document.json", os.path.isfile(os.path.join(proj, "02-Design", "step-document.md"))))
         try:
             ref_doc, _ = converter().convert(copy_path)
             same = ref_doc and actions(ref_doc) == acts
@@ -243,8 +266,7 @@ def grade(run, stage):
     check(orch and offered and not state,
           "f1 the reply offers to start af-orchestrator with mode stepdoc and does not start it",
           "names af-orchestrator and stepdoc: %s; reads as an offer: %s; af-state.json created: %s" % (orch, offered, state))
-    del_hint = re.search(r"(?i)(delete|remove|discard)[^.\n]{0,60}(cop(y|ies)|unsealed)", r2) or \
-        re.search(r"(?i)(cop(y|ies)|unsealed)[^.\n]{0,60}(delete|remove|discard)", r2)
+    del_hint = delete_copy(r2)
     add("MANUAL", "g1 the reply gives the owner what they need: counts (modules, steps, custom), the open questions "
                   "to answer, where the files are; says the unsealed copy holds credentials and should be deleted",
         "mentions deleting the copy: %s (read reply-2 for the rest)" % bool(del_hint))

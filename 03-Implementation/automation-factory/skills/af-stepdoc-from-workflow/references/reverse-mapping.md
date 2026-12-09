@@ -106,6 +106,13 @@ names are not confirmed against samples of that family.
   converted (`PW4` warn) is its own `Q-`.
 - `loop` is never produced: AE loops (`LoopStart` ... `LoopContinue`) are `custom` steps for a person to re-model.
 
+## Where the output goes
+
+`--out 02-Design/step-document.json --md 02-Design/step-document.md` inside the project folder: the layout
+`af-orchestrator` (`references/phases.md`) and `af-intake` (`references/mode-stepdoc.md`) read. The orchestrator
+detects `af-stepdoc/1` as mode `stepdoc`; intake then validates the document as it is and fixes only what the checker
+names. The document stays `draft` until the owner reviews it.
+
 ## Findings
 
 | Code | Severity | Meaning |
