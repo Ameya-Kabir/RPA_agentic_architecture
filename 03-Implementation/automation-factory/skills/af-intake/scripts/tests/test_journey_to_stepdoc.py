@@ -600,17 +600,40 @@ class CliTests(Tmp):
     def test_bom_and_size(self):
         doc, _ = build("journey_bom.json")
         self.assertEqual(errors(doc), [])
-        acts = [{"eventType": "Web Set Value" if i % 3 else "Web Click", "tagName": "INPUT",
-                 "id": "field_" + "".join(chr(97 + (i // 26 ** k) % 26) for k in range(3)),
-                 "xPath": "//input[@name='f%s']" % chr(97 + i % 26), "absXPath": "/html/body/div[%d]/input" % i,
-                 "allPossibleXPaths": ["//form[@name='main']//input[@type='text']"],
-                 "value": "typed-%05d" % i} for i in range(3000)]
-        path = self.p("big.json")
-        with open(path, "w", encoding="utf-8-sig") as f:
-            json.dump({"URL": "https://portal.example.test/x", "actions": acts}, f)
-        t = time.time()
-        doc, _ = j2s.build_stepdoc([path], "Demo")
-        self.assertLess(time.time() - t, 5.0)
+
+        def journey(n, name):
+            acts = [{"eventType": "Web Set Value" if i % 3 else "Web Click", "tagName": "INPUT",
+                     "id": "field_" + "".join(chr(97 + (i // 26 ** k) % 26) for k in range(3)),
+                     "xPath": "//input[@name='f%s']" % chr(97 + i % 26), "absXPath": "/html/body/div[%d]/input" % i,
+                     "allPossibleXPaths": ["//form[@name='main']//input[@type='text']"],
+                     "value": "typed-%05d" % i} for i in range(n)]
+            path = self.p(name)
+            with open(path, "w", encoding="utf-8-sig") as f:
+                json.dump({"URL": "https://portal.example.test/x", "actions": acts}, f)
+            return path
+
+        def cpu_seconds(path):
+            t = time.process_time()
+            built, _ = j2s.build_stepdoc([path], "Demo")
+            return time.process_time() - t, built
+
+        def growth():
+            # CPU time, not wall time: a busy machine slows the clock, not the algorithm.
+            small, _ = cpu_seconds(journey(1000, "mid.json"))
+            large, built = cpu_seconds(path)
+            return max(small, 0.05), large, built
+
+        path = journey(3000, "big.json")
+        small, large, doc = growth()
+        if large / small >= 6.0:  # a noisy sample: measure once more and keep the best of each
+            small2, large2, doc = growth()
+            small, large = min(small, small2), min(large, large2)
+        # What this guards is the growth rate, not the speed of the machine: 3x the actions must cost about 3x
+        # (linear). A quadratic build costs about 9x, so 6x separates them with room for timing noise on a loaded
+        # box. The absolute cap only catches a hang.
+        self.assertLess(large / small, 6.0, "build time grew %.1fx for 3x the actions (1000 actions %.2fs, "
+                        "3000 actions %.2fs): not linear" % (large / small, small, large))
+        self.assertLess(large, 60.0)
         self.assertEqual(errors(doc), [])
         steps = [s for m in doc["modules"] for s in m["steps"]]
         self.assertEqual(sum(s["action"] != "call" for s in steps), 3001)
