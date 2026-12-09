@@ -7,7 +7,7 @@ Add the closing line below it.
 |---|---|---|---|---|
 | Java / Playwright | Layer A: flow logic | JUnit, flows with fake pages whose behaviour comes from each TC's `page_states` | every decision outcome, error and retry path, result convention, output mapping | anything about real pages |
 | Java / Playwright | Layer B: fixture pages | JUnit, real page implementations in headless Chrome against `fixtures/*.html` | every locator resolves (incl. frame path), set/get round-trip, waits fire, table extraction | that the real portal matches the fixtures |
-| AE | back end | `ps-workflow-standards/scripts/simulate_flow.py` with cases written from TCs by `ae_cases_bridge.py` | wiring, variables, scripts, routing | UI behaviour (stubs: a click, frame switch or wait always succeeds, no XPath is tested); any database, REST, mail or file result; User Defined Java Class code; multi-row streams (one row, loops cut after the loop cap); parallel steps; the real values behind the invented stub rows; a run on the AE server |
+| AE | back end | `ps-workflow-standards/scripts/simulate_flow.py` with cases written from TCs by `ae_cases_bridge.py` | wiring, variables, scripts (only when the Rhino engine ran), routing | UI behaviour (only a forced error hop is modelled: a click, frame switch or wait otherwise always succeeds, no XPath is tested); any database, REST, mail or file result; User Defined Java Class code; multi-row streams (one row, loops cut after the loop cap); parallel steps; the real values behind the invented stub rows; a run on the AE server |
 
 Closing line, always: "Nothing here ran against the real system. The owner runs it there (UAT first)." Then the
 command. Target `java-selenium`: `mvnw -q -B -DskipTests package`, then

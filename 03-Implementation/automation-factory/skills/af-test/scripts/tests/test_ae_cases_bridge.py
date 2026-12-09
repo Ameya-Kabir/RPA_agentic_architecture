@@ -56,10 +56,11 @@ def by_name(sim):
     return {c["name"]: c for c in sim["cases"]}
 
 
-def sim_report(rows, section_verdict="PASS", findings=()):
+def sim_report(rows, section_verdict="PASS", findings=(), scripts=True):
     """A report in the simulator's format (ps-workflow-standards/references/simulation.md), rows invented."""
     lines = ["# Back-end simulation report", "",
-             "Model of Process Studio, not Process Studio. Scripts: NOT run (--no-js).", "",
+             "Model of Process Studio, not Process Studio. Scripts: %s. Web UI, database, REST, mail and file steps "
+             "are stubs that succeed." % ("run in Process Studio's Rhino engine" if scripts else "NOT run (--no-js)"), "",
              "| Project / module | Verdict | Cases | Findings |", "|---|---|---|---|",
              "| Synthetic_Proj / PR_Synthetic | %s | %d | 0 |" % (section_verdict, len(rows)), "",
              "## Synthetic_Proj / PR_Synthetic: %s" % section_verdict, "",
@@ -85,8 +86,14 @@ class BridgeTests(unittest.TestCase):
                                        "user_name": "synthetic_user"})
         self.assertEqual(c["stubs"], {})
         self.assertEqual(c["forced"], {})
-        self.assertNotIn("expect", c)
+        self.assertEqual(c["expect"], "success")
         self.assertEqual(sim["findings"], [])
+
+    def test_input_types(self):
+        sim = bridge.to_sim_cases(tcs(case(1, inputs={"flag": True, "off": False, "count": 3})), STEP_MAP, STEPDOC)
+        self.assertEqual(sim["cases"][0]["params"], {"count": "3", "flag": "true", "off": "false"})
+        sim = bridge.to_sim_cases(tcs(case(1, inputs={"bad": ["x"]})), STEP_MAP, STEPDOC)
+        self.assertEqual([(f.code, f.severity, f.path) for f in sim["findings"]], [("AEB0", "error", "TC-001")])
 
     def test_rows_state_to_stub(self):
         sim = bridge.to_sim_cases(tcs(case(1, states={"LOC_inbox_rows": "rows:3"})), STEP_MAP, STEPDOC)
@@ -111,7 +118,7 @@ class BridgeTests(unittest.TestCase):
         self.assertIn(("AEB1", "TC-001"), codes)
         self.assertEqual([c["name"] for c in sim["cases"]], ["TC-002"])  # not simulated: becomes skip, not pass
         self.assertEqual(sim["skipped"], ["TC-001"])
-        self.assertTrue(all(f.severity in ("warn", "error") for f in sim["findings"]))
+        self.assertEqual([(f.code, f.severity) for f in sim["findings"]], [("AEB1", "warn")])
         # a locator the step document does not use at all is reported too
         sim = bridge.to_sim_cases(tcs(case(1, states={"LOC_nowhere": "rows:2"})), STEP_MAP, STEPDOC)
         self.assertEqual([f.code for f in sim["findings"]], ["AEB1"])
@@ -123,12 +130,56 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual([f.severity for f in sim["findings"]], ["warn"])  # LOC_user unmapped, still reported
         self.assertEqual(len(sim["cases"]), 1)
 
-    def test_value_state_and_error_state(self):
-        sim = bridge.to_sim_cases(tcs(case(1, states={"LOC_otp_code": "value:synthetic-otp"}),
-                                      case(2, states={"LOC_inbox_rows": "error:timeout"})), STEP_MAP, STEPDOC)
+    def test_value_state(self):
+        sim = bridge.to_sim_cases(tcs(case(1, states={"LOC_otp_code": "value:synthetic-otp"})), STEP_MAP, STEPDOC)
         self.assertEqual(sim["cases"][0]["stubs"]["WF_Login::WC_ReadOtp"]["rows"], [{"otp_text": "synthetic-otp"}])
+
+    def test_error_state_forces_error_hop(self):
+        sim = bridge.to_sim_cases(tcs(case(1, states={"LOC_inbox_rows": "error:timeout"})), STEP_MAP, STEPDOC)
         self.assertEqual([c["name"] for c in sim["cases"]], ["TC-001"])
-        self.assertIn(("AEB3", "TC-002"), [(f.code, f.path) for f in sim["findings"]])
+        self.assertEqual(sim["cases"][0]["forced"], {"WF_Inbox::DSR_ReadInbox": "error"})
+        self.assertEqual(sim["cases"][0]["stubs"], {})
+        self.assertEqual(sim["findings"], [])
+
+    def test_error_state_on_interaction_step(self):
+        smap = dict(STEP_MAP, **{"MOD_login.S010": "WF_Login::WC_SetUser"})
+        sim = bridge.to_sim_cases(tcs(case(1, states={"LOC_user": "error:not_clickable"})), smap, STEPDOC)
+        self.assertEqual(sim["cases"][0]["forced"], {"WF_Login::WC_SetUser": "error"})
+        self.assertEqual(sim["findings"], [])
+
+    def test_absent_on_click_style_step_forces_error(self):
+        smap = dict(STEP_MAP, **{"MOD_login.S010": "WF_Login::WC_SetUser"})
+        sim = bridge.to_sim_cases(tcs(case(1, states={"LOC_user": "absent"})), smap, STEPDOC)
+        self.assertEqual(sim["cases"][0]["forced"], {"WF_Login::WC_SetUser": "error"})
+        self.assertEqual(sim["cases"][0]["stubs"], {})
+
+    def test_error_state_unmapped_is_skipped_and_reported(self):
+        sim = bridge.to_sim_cases(tcs(case(1, states={"LOC_user": "error:timeout"})), STEP_MAP, STEPDOC)
+        self.assertEqual(sim["cases"], [])
+        self.assertEqual(sim["skipped"], ["TC-001"])
+        self.assertEqual([(f.code, f.severity) for f in sim["findings"]], [("AEB1", "warn")])
+
+    def test_control_step_is_not_stubbed(self):
+        # a stub on a loop/decision step is ignored by the simulator (native handler): report it, do not apply it
+        sim = bridge.to_sim_cases(tcs(case(1, states={"LOC_inbox_rows": "rows:3"})),
+                                  {"MOD_inbox.S020": "WF_Inbox::LOOP_Rows"}, STEPDOC)
+        self.assertEqual(sorted(f.code for f in sim["findings"]), ["AEB1", "AEB5"])
+        self.assertEqual(sim["cases"], [])
+
+    def test_stub_collision_reported(self):
+        smap = {"MOD_login.S020": "WF_X::SHARED", "MOD_inbox.S010": "WF_X::SHARED"}
+        sim = bridge.to_sim_cases(tcs(case(1, states={"LOC_otp_code": "absent", "LOC_inbox_rows": "rows:2"})),
+                                  smap, STEPDOC)
+        self.assertEqual([(f.code, f.severity, f.path) for f in sim["findings"]], [("AEB6", "warn", "TC-001")])
+
+    def test_expected_outcome_rule(self):
+        self.assertEqual(bridge.expected_outcome({"expected": "Flow ends Diverted, no rows"}), "success")
+        self.assertEqual(bridge.expected_outcome({"expected": "Flow ends with Failure after the retry"}), "failure")
+        self.assertEqual(bridge.expected_outcome({"expected": "no failure here"}), "success")
+        self.assertEqual(bridge.expected_outcome({}), "success")
+        doc = tcs(dict(case(1), expected="ends with Failure"), case(2))
+        sim = bridge.to_sim_cases(doc, STEP_MAP, STEPDOC)
+        self.assertEqual([c["expect"] for c in sim["cases"]], ["failure", "success"])
 
     def test_bad_step_map_value(self):
         sim = bridge.to_sim_cases(tcs(case(1)), {"MOD_inbox.S010": "no_separator", "nonsense": "WF_A::B"}, STEPDOC)
@@ -156,6 +207,63 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(r["verdict"], "PASS")  # only a P3 case skipped
         r = bridge.results_from_report(rep, ["TC-001", "TC-003"], priorities={"TC-003": "P2"})
         self.assertEqual(r["verdict"], "INCOMPLETE")
+
+    def test_results_expected_failure_passes_both_directions(self):
+        rep = sim_report([("TC-001", "failure (SetWorkflowResult x = false)", 0, 0), ("TC-002", "success", 0, 0),
+                          ("TC-003", "failure", 0, 0)])
+        r = bridge.results_from_report(rep, ["TC-001", "TC-002", "TC-003"],
+                                       expects={"TC-001": "failure", "TC-002": "failure"})
+        # TC-001 expected failure, failed: pass. TC-002 expected failure but succeeded: fail.
+        # TC-003 expected success (default) but failed: fail.
+        self.assertEqual(r["cases"], {"TC-001": "pass", "TC-002": "fail", "TC-003": "fail"})
+
+    def test_results_expected_failure_with_r2_error(self):
+        # a step that fails with no error hop is the failure itself (R2 error); another error is not tolerated
+        f = ["| error | R2 | WF_A::S | step fails and has no error hop | TC-001 |"]
+        rep = sim_report([("TC-001", "failure (S failed)", 1, 0)], "FAIL", f)
+        self.assertEqual(bridge.results_from_report(rep, ["TC-001"], expects={"TC-001": "failure"})["cases"],
+                         {"TC-001": "pass"})
+        rep = sim_report([("TC-001", "failure (S failed)", 2, 0)], "FAIL", f)
+        self.assertEqual(bridge.results_from_report(rep, ["TC-001"], expects={"TC-001": "failure"})["cases"],
+                         {"TC-001": "fail"})
+        rep = sim_report([("TC-001", "failure (S failed)", 1, 0)], "FAIL")
+        self.assertEqual(bridge.results_from_report(rep, ["TC-001"], expects={"TC-001": "failure"})["cases"],
+                         {"TC-001": "fail"})
+
+    def test_nothing_ran_is_never_pass(self):
+        r = bridge.results_not_run(["TC-001"], priorities={"TC-001": "P3"})
+        self.assertEqual(r["verdict"], "INCOMPLETE")
+        rep = sim_report([])  # a report with no case rows at all
+        r = bridge.results_from_report(rep, ["TC-001", "TC-002"], priorities={"TC-001": "P3", "TC-002": "P3"})
+        self.assertEqual(r["cases"], {"TC-001": "skip", "TC-002": "skip"})
+        self.assertEqual(r["verdict"], "INCOMPLETE")
+        self.assertEqual(bridge.results_from_report(rep, [])["verdict"], "INCOMPLETE")
+        # one executed case beside skipped P3 cases still passes
+        rep = sim_report([("TC-001", "success", 0, 0)])
+        r = bridge.results_from_report(rep, ["TC-001", "TC-002"], priorities={"TC-002": "P3"})
+        self.assertEqual(r["verdict"], "PASS")
+
+    def test_case_row_with_pipes_in_reason(self):
+        rep = sim_report([("TC-001", "failure (a | b | 9 | 8 | 7)", 3, 0)])
+        r = bridge.results_from_report(rep, ["TC-001"])
+        self.assertEqual(r["cases"], {"TC-001": "fail"})
+        rep = sim_report([("TC-001", "success (x | y)", 0, 0)])
+        self.assertEqual(bridge.results_from_report(rep, ["TC-001"])["cases"], {"TC-001": "pass"})
+
+    def test_unparseable_case_row_is_an_error_not_a_skip(self):
+        rep = sim_report([("TC-001", "success", 0, 0)]).replace("| 7 | 0 | 0 |", "| seven | 0 |")
+        with self.assertRaises(bridge.BridgeError) as cm:
+            bridge.results_from_report(rep, ["TC-001"])
+        self.assertEqual((cm.exception.finding.code, cm.exception.finding.severity), ("AEB4", "error"))
+        self.assertIn("TC-001", cm.exception.finding.message)
+
+    def test_report_flags(self):
+        self.assertEqual(bridge.report_flags(sim_report([("TC-001", "success", 0, 0)])), [])
+        fl = bridge.report_flags(sim_report([("TC-001", "success", 0, 0)], scripts=False))
+        self.assertEqual([(f.code, f.severity) for f in fl], [("AEB7", "warn")])
+        rep = sim_report([]).replace("| Project", "Not read (sealed or invalid): WF_A.psw\n\n| Project", 1)
+        self.assertEqual([f.code for f in bridge.report_flags(rep)], ["AEB9"])
+        self.assertNotIn("WF_A", " ".join(f.message for f in bridge.report_flags(rep)))
 
     def test_results_static_error_fails_all_cases(self):
         rep = sim_report([("TC-001", "success", 0, 0), ("TC-002", "success", 0, 0)], "FAIL",
@@ -264,6 +372,36 @@ class CliTests(unittest.TestCase):
         self.assertEqual(doc["cases"], {"TC-001": "pass", "TC-002": "pass", "TC-003": "skip"})
         self.assertEqual(doc["verdict"], "PASS")  # TC-003 is P3
         self.assertEqual(validate_contract.main([out]), 0)
+
+    def test_results_cli_expected_outcome_from_cases(self):
+        neg = dict(case(2), expected="Flow ends with Failure")
+        tcp, _, _ = self.inputs(tcs(case(1), neg))
+        rp = os.path.join(self.tmp, "simulation_report.md")
+        with open(rp, "w", encoding="utf-8") as f:
+            f.write(sim_report([("TC-001", "success", 0, 0), ("TC-002", "failure (SetWorkflowResult x = false)", 0, 0)]))
+        out = os.path.join(self.iter, "results.json")
+        code, text = self.cli("results", "--report", rp, "--cases", tcp, "--iteration", "1", "--out", out)
+        self.assertEqual((code, text), (0, ""))
+        self.assertEqual(afcore.load_json(out)["cases"], {"TC-001": "pass", "TC-002": "pass"})
+
+    def test_results_cli_scripts_not_run_is_a_warning(self):
+        tcp, _, _ = self.inputs(tcs(case(1)))
+        rp = os.path.join(self.tmp, "simulation_report.md")
+        with open(rp, "w", encoding="utf-8") as f:
+            f.write(sim_report([("TC-001", "success", 0, 0)], scripts=False))
+        out = os.path.join(self.iter, "results.json")
+        code, text = self.cli("results", "--report", rp, "--cases", tcp, "--iteration", "1", "--out", out)
+        self.assertEqual(code, 2)
+        self.assertIn("AEB7 warn", text)
+        self.assertEqual(afcore.load_json(out)["environment"]["scripts_run"], False)
+
+    def test_empty_case_list_rejected(self):
+        tcp = self.put("test-cases.json", tcs())
+        out = os.path.join(self.iter, "results.json")
+        code, text = self.cli("results", "--not-run", "--cases", tcp, "--iteration", "1", "--out", out)
+        self.assertEqual(code, 1)
+        self.assertIn("AEB0 error", text)
+        self.assertFalse(os.path.exists(out))
 
     def test_results_cli_not_run(self):
         tcp, _, _ = self.inputs(tcs(case(1), case(2)))

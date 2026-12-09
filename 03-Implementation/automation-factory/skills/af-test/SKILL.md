@@ -125,6 +125,8 @@ section 8); Steps 0 and 3-7 hold. `scripts/ae_cases_bridge.py` bridges the cases
   `gates.design.ae_scratch_unseal` is true, and delete it as the last step even on failure; the report says it was
   deleted. Without the flag stop at "ready for manual simulation" (`results --not-run`, INCOMPLETE) and say so.
 - A locator with no entry in `03-Implementation/ae/af-step-map.json` is a finding, and its case is not simulated.
+- A TC expecting `Failure` passes when the simulator ends in failure; a run where nothing executed is INCOMPLETE,
+  never PASS (`test-loop.md` section 8).
 - "Does not prove": the AE row of `references/layers.md` (the simulator's limits).
 
 ## Exit contract

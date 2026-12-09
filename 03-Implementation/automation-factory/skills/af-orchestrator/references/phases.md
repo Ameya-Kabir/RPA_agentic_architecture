@@ -18,9 +18,13 @@ approved). Each phase skill owns its files; the orchestrator checks the exit and
 
 - **Step map.** During `implement`, as `ae-workflow-gen` names the AE steps, write
   `03-Implementation/ae/af-step-map.json`: step document step id -> `WF_<Name>::<StepName>`, for example
-  `{"MOD_x.S010": "WF_Login::WC_Login"}`. List every step that reads from the page (a read, a table
-  extraction, a loop's source, a decision's source). `af-test`'s bridge (`ae_cases_bridge.py`) turns a case's page
-  states into stubs on exactly these steps; a locator with no mapped step is reported there and its case is not
+  `{"MOD_x.S010": "WF_Login::WC_Login"}`. Map every step that touches a page locator, the click and set_value steps
+  too (an `error:<type>` or `absent` state is forced on the step that uses the locator). For a read, a table
+  extraction or a value, name the UI/outside step that fetches it (a web, database, REST, mail or file step): the
+  simulator takes stub rows only there. Never name a Filter Rows, Switch Case, loop, Detect Empty Stream or script
+  step for it: those are modelled natively and ignore a stub, so the case would run on default rows and could pass
+  without its page state applied. `af-test`'s bridge (`ae_cases_bridge.py`) turns a case's page states into stubs and
+  forced errors on exactly these steps; a locator with no mapped step is reported there and its case is not
   simulated. Check that the file exists before `advance test`.
 - **Sealed files.** `ae-workflow-gen` seals every `.psw`/`.psp` it writes. `af-test` may simulate them only through an
   unsealed scratch copy, and only when gate 2 recorded `gates.design.ae_scratch_unseal: true`; without it the AE

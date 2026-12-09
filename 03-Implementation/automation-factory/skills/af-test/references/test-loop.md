@@ -100,39 +100,53 @@ refused and why, the "does not prove" line, and the command for the owner's run 
 and turns the simulator's report into `results.json`. Sections 0 and 3-7 hold unchanged. `<skills>` =
 `$AF_SKILLS_HOME`, default `~/.claude/skills` (read-only: never write there). Needs `03-Implementation/ae/` (sealed
 `.psw`/`.psp`) and `03-Implementation/ae/af-step-map.json` (`{"MOD_x.S010": "WF_Login::WC_Login"}`, written while
-`ae-workflow-gen` named the steps; if it is missing, say so and take the "ready for manual simulation" path of step 2: the AE authoring phase owes it).
+`ae-workflow-gen` named the steps; if it is missing, say so and take the "ready for manual simulation" path of step 2:
+the AE authoring phase owes it).
 
 1. **Bridge.** `python -I -B <af-test>/scripts/ae_cases_bridge.py to-cases --cases 02-Design/test-cases.json
    --step-map 03-Implementation/ae/af-step-map.json --stepdoc 02-Design/step-document.json
-   --out 04-Testing/iteration-N/sim-cases.json --iteration-dir 04-Testing/iteration-N`. `inputs` become `params`; a
-   page state becomes a stub on the mapped step that reads its locator (`rows:n` = n invented rows, `absent` =
-   `"rows": []`, `value:x` = one row, `present` = nothing). Exit 2: each `AEB1` (locator with no mapped step) and
-   `AEB3` (`error:<type>`, which a stub cannot model) is a finding for the report; that TC is left out, so it is
-   `skip`, never a pass. It also writes `tc-map.json` (the bridged TCs: AE's coverage for `TR3`).
+   --out 04-Testing/iteration-N/sim-cases.json --iteration-dir 04-Testing/iteration-N`. One case per TC: `inputs` become
+   `params`; `expect` is the outcome the TC wants (`failure` when its `expected` text holds the word `Failure`, the result
+   convention's word; else `success`: Complete and Diverted both end the workflow successfully). A page state acts on
+   the mapped steps that use the locator: `rows:n` = n invented rows, `absent` = `"rows": []` (or, on a click-style step
+   only, a forced error), `value:x` = one row with the TC's value, `error:<type>` = `forced` error on the first mapped
+   step, whose error hop the simulator then runs (R2 when it has none), `present` = nothing. A stub works only on a
+   step the simulator does not model itself (UI, database, REST, mail, file); on a Filter Rows, Switch Case, loop or
+   script step it is ignored. Exit 2 lists findings for the report: `AEB1` (no mapped step can take the state: that
+   TC is left out, so it is `skip`, never a pass), `AEB5` (the locator is mapped only to a loop/decision step), `AEB6`
+   (two locators stub one AE step). The invented `value:` field name comes from the step document's `output`; it rarely
+   is the field a later decision reads (the simulator fills the AE step's own output fields), so a `value:` case proves
+   less than a `rows:` one: say so when it matters. The bridge also writes `tc-map.json` (the bridged TCs: AE's
+   coverage for `TR3`).
 2. **The sealed-file rule (spec O1).** `ae-workflow-gen` seals every file it writes, and the simulator cannot read
    sealed files. Read `gates.design.ae_scratch_unseal` in `af-state.json` (never edit it):
    - **not true** (false or absent): stop here at "ready for manual simulation". Run
      `ae_cases_bridge.py results --not-run --cases 02-Design/test-cases.json --iteration N
-     --out 04-Testing/iteration-N/results.json` (every TC `skip`, verdict INCOMPLETE), write the report saying so,
-     and give the owner `sim-cases.json` plus the simulator command to run on an unsealed copy themselves. Never
-     unseal anything yourself.
+     --out 04-Testing/iteration-N/results.json` (every TC `skip`, verdict INCOMPLETE, never PASS), write the report
+     saying so, and give the owner `sim-cases.json` plus the simulator command to run on an unsealed copy themselves.
+     Never unseal anything yourself.
    - **true**: continue with 3-5. The scratch copy lives only in `04-Testing/iteration-N/ae-scratch/` (git-ignored).
 3. **Scratch copy and simulate**, in one try/finally-style block (3 and 4 always end with 5, whatever fails):
    copy `03-Implementation/ae/` into `ae-scratch/` (copy, never unseal in place under `03-Implementation/`), unseal
    the COPY with `java -jar <skills>/ae-workflow-gen/tools/ae-ps-seal.jar unseal --ps-home "<PS_HOME>" <ae-scratch>`,
    then `python -I -B <skills>/ps-workflow-standards/scripts/simulate_flow.py <ae-scratch> --out
-   04-Testing/iteration-N/simulation --cases 04-Testing/iteration-N/sim-cases.json [--ps-home "<PS_HOME>"]`. Its exit
-   code (0, 1, 2) is a result, not an error. Without `PS_HOME` (or a Rhino jar) the scripts are not run: say it.
+   04-Testing/iteration-N/simulation --cases 04-Testing/iteration-N/sim-cases.json --max-cases 1000 [--ps-home
+   "<PS_HOME>"]`. `--max-cases` matters: the replay stops at 200 cases by default and a TC past the cap would silently
+   be `skip`. Its exit code (0, 1, 2) is a result, not an error. Without `PS_HOME` (or a Rhino jar) the scripts are not
+   run: the next step flags it (`AEB7`) and the report says script results are placeholders.
 4. **Results.** `ae_cases_bridge.py results --report 04-Testing/iteration-N/simulation/simulation_report.md --cases
-   02-Design/test-cases.json --iteration N --out 04-Testing/iteration-N/results.json`, then `validate_contract.py`.
-   `pass` = case row `success` and 0 errors; `fail` = `failure`, any error, or an error in the project's static
-   checks (S1, R1, R10); no row = `skip`. A negative case that correctly ends in failure is classified by you in
-   section 4, not by the bridge.
+   02-Design/test-cases.json --iteration N --out 04-Testing/iteration-N/results.json`, then `validate_contract.py`. A TC
+   is `pass` when its row's result equals its expected outcome and it has no error (an expected failure tolerates the
+   R2 "no error hop" rows, which are the failure itself); `fail` when the outcome differs (the simulator also shows T1),
+   on any other error, or on an error in the project's static checks (S1, R1, R10); no row = `skip`. A run where
+   nothing executed (no TC pass/fail) is INCOMPLETE, never PASS. `AEB7` (scripts not run) and `AEB9` (files not read)
+   go in the report; the exit code is 2 for them. A row that cannot be parsed is `AEB4`: nothing is written, fix the
+   report first; never copy the reason text of a row into the report.
 5. **Last step, always: delete `04-Testing/iteration-N/ae-scratch/`** (`shutil.rmtree`, then check it is gone). If it
    cannot be removed, say so first in the reply and stop: a readable copy of the project remains. The report states
    in one line that the scratch copy was deleted.
 
-Report additions: the AE section lists the bridge findings (`AEB1`, `AEB3`), the simulator's verdict line and
-findings (codes and step names only), the "what the stubs must provide" assumptions, and the "Does not prove" row
-for AE from `layers.md` (the simulator's limits). Nothing in the simulator's output that is a stub value is a
-recorded value: all rows are `SYNTHETIC-n`.
+Report additions: the AE section lists the bridge findings (`AEB1`, `AEB5`, `AEB6`), the results findings (`AEB7`,
+`AEB9`), the simulator's verdict line and findings (codes and step names only), the "what the stubs must provide"
+assumptions, and the "Does not prove" row for AE from `layers.md` (the simulator's limits). Stub rows are `SYNTHETIC-n`
+or the TC's own `value:` text (an owner-approved invented test input); no recorded value is ever involved.
