@@ -90,6 +90,14 @@ class PackageBase(unittest.TestCase):
             out += [os.path.relpath(os.path.join(dp, f), self.final()).replace(os.sep, "/") for f in fns]
         return sorted(out)
 
+    def set_target_ae(self):
+        """target ae, as the AE test loop leaves it: the bridge's tc-map.json is the coverage (no Java tests count)."""
+        s = af_state.load(self.root)
+        s["target"] = "ae"
+        af_state.save(self.root, s)
+        write_json(os.path.join(self.root, "04-Testing", "iteration-2", "tc-map.json"),
+                   {t: "simulate_flow:%s" % t for t in self.tc_ids})
+
     def set_phase(self, phase):
         s = af_state.load(self.root)
         s["phase"] = phase
@@ -210,10 +218,8 @@ class PackageTests(PackageBase):
         self.assertNotIn("simulate_flow", rep)
 
     def report(self, environment, target=None):
-        if target:
-            s = af_state.load(self.root)
-            s["target"] = target
-            af_state.save(self.root, s)
+        if target == "ae":
+            self.set_target_ae()
         self.results(2, "PASS", "pass", environment)
         self.assertEqual(package_final.package(self.root), [])
         return open(self.final("final-report.md"), encoding="utf-8").read()
@@ -256,6 +262,16 @@ class PackageTests(PackageBase):
         self.assertNotIn("| AE |", rep)
         self.assertIn("- ae_simulation: false", rep)
 
+    def test_traceability_ignores_a_stale_project_of_another_target(self):
+        stale = os.path.join(self.root, "03-Implementation", "playwright", "src", "test", "java", "old")
+        os.makedirs(stale)
+        with open(os.path.join(stale, "StaleFlowTest.java"), "w", encoding="utf-8") as f:
+            f.write("class StaleFlowTest { void tc005_stale() {} void tc098_orphan() {} }")
+        self.assertEqual(package_final.package(self.root), [])   # the orphan tc098 is not a TR4 of the target
+        tr = open(self.final("traceability.md"), encoding="utf-8").read()
+        self.assertNotIn("StaleFlowTest", tr)
+        self.assertRegex(tr, r"ArrivalsSearchFlowTest\.tc005_")
+
     def test_tests_jar_is_not_the_artefact(self):
         tgt = os.path.join(self.java, "target")
         os.remove(os.path.join(tgt, "seedbank-arrivals-0.1.0.jar"))
@@ -279,9 +295,7 @@ class PackageTests(PackageBase):
         self.assertIn("seedbank-arrivals-all.jar", self.final_files())
 
     def test_ae_target_copies_project_folder(self):
-        s = af_state.load(self.root)
-        s["target"] = "ae"
-        af_state.save(self.root, s)
+        self.set_target_ae()
         ae = os.path.join(self.root, "03-Implementation", "ae")
         os.makedirs(os.path.join(ae, "Utilities"))
         with open(os.path.join(ae, "PR_Main.psp"), "w", encoding="utf-8") as f:
@@ -296,9 +310,7 @@ class PackageTests(PackageBase):
         self.assertIn("simulate_flow", rep)
 
     def test_ae_target_without_folder_is_pf5(self):
-        s = af_state.load(self.root)
-        s["target"] = "ae"
-        af_state.save(self.root, s)
+        self.set_target_ae()
         self.assertEqual(codes(package_final.package(self.root)), ["PF5"])
 
 

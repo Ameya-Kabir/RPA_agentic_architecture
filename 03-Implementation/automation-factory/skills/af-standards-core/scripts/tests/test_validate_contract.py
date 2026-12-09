@@ -94,6 +94,21 @@ class StepdocTests(unittest.TestCase):
         self.step(0, 0)["literal"] = True
         self.assertNotIn("V7", codes(vc.validate_stepdoc(self.sd)))
 
+    def test_v7_non_string_value_is_a_literal(self):
+        # final review item 8: "value": 48213 passed because only strings were checked
+        for v in (48213, 3.5, True, False, ["a", "b"], {"k": "v"}):
+            self.step(0, 0)["value"] = v
+            self.has("V7")
+            self.step(0, 0)["literal"] = True
+            self.assertNotIn("V7", codes(vc.validate_stepdoc(self.sd)), repr(v))
+            del self.step(0, 0)["literal"]
+
+    def test_v7_null_or_absent_value_is_not_a_literal(self):
+        self.step(0, 0)["value"] = None
+        self.assertNotIn("V7", codes(vc.validate_stepdoc(self.sd)))
+        del self.step(0, 0)["value"]
+        self.assertNotIn("V7", codes(vc.validate_stepdoc(self.sd)))
+
     def test_v8_flow_unknown_module(self):
         self.sd["flow"].append("MOD_ghost")
         self.has("V8")
@@ -413,6 +428,20 @@ class RuleGapTests(unittest.TestCase):
             tc = fx("testcases_ok.json")
             tc["cases"][0][key] = val
             self.assertIn("TCV7", codes(vc.validate_testcases(tc)), key)
+
+    def test_tcv7_status_enum(self):
+        # final review item 19: status is draft or approved (a missing status counts as draft)
+        for val in ("done", "Approved", "", 1, True, [], {}):
+            tc = fx("testcases_ok.json")
+            tc["cases"][0]["status"] = val
+            self.assertIn("TCV7", codes(vc.validate_testcases(tc)), repr(val))
+        for val in ("draft", "approved"):
+            tc = fx("testcases_ok.json")
+            tc["cases"][0]["status"] = val
+            self.assertEqual(vc.validate_testcases(tc), [], val)
+        tc = fx("testcases_ok.json")
+        tc["cases"][0].pop("status", None)
+        self.assertEqual(vc.validate_testcases(tc), [])
 
     def test_st0_bad_schema(self):
         s = good_state()

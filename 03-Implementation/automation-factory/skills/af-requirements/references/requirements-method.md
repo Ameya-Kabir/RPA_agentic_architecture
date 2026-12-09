@@ -123,7 +123,7 @@ Shape (contract: `af-standards-core/references/contracts.md`):
  "kind": "corner", "priority": "P1", "origin": "requirements",
  "inputs": {"portal_url": "http://localhost/fixture/login.html", "max_items_per_run": 200},
  "page_states": {"LOC_list_row": "rows:0"},
- "expected": "No file written; count reported 0", "status": "draft"}
+ "expected": "Diverted: no file written; count reported 0", "status": "draft"}
 ```
 
 **From step actions to cases:**
@@ -141,6 +141,10 @@ Shape (contract: `af-standards-core/references/contracts.md`):
 - `page_states` keys must be locators the step doc defines. Validate with `--stepdoc`.
 - Inputs are invented. Never reuse a recorded value; you have not seen them, so do not guess "realistic" ones
   either.
+- **State the result-convention word in `expected`:** `Complete`, `Diverted` or `Failure` (capital first letter, the
+  words of the design's result convention). The AE test bridge reads `expected`: a case whose text holds the word
+  `Failure` is expected to end in failure, every other case in success (`Complete` and `Diverted` both end the
+  workflow successfully). A failure case that does not say `Failure` is simulated as a success and reported as a fail.
 - Expected results for an open gap: write the expected result as "as answered in Q-nnn" and keep the case. It
   is a draft until the owner's yes.
 

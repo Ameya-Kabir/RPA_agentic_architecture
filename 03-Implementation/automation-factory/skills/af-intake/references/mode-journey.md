@@ -127,7 +127,7 @@ the candidates **by journey file, event index and field** (`ReadDetails.json eve
 ask the owner to confirm each as an owner literal (or as data). Only the owner's yes adds an entry to
 `owner_literals`. A label that is data (a patient name, a row text) is never proposed.
 
-## 6. Notes
+## 7. Notes
 
 The converter writes `intake-notes.md`: sources, page URLs, dropped events, strategy counts, overlaps,
 near-duplicates, custom steps, questions. Keep it, and append:

@@ -135,7 +135,8 @@ Copy `assets/requirements-template.md` and fill it in. Method and examples: `ref
 
 Contract: `af-standards-core/references/contracts.md`. Every case has `"origin": "requirements"` and
 `"status": "draft"`. Inputs are invented (`tester-01`, `http://localhost/fixture/login.html`). `page_states` name
-only locators that the step doc defines.
+only locators that the step doc defines. Every `expected` names the result-convention word, `Complete`, `Diverted` or
+`Failure` (capital first letter): the AE test bridge reads `Failure` to expect a failed run.
 
 | Rule | Minimum |
 |---|---|

@@ -126,6 +126,46 @@ class TraceTests(unittest.TestCase):
         self.assertEqual(len(fs), 1)
         self.assertIn("TC-001", fs[0].message)
 
+    def state(self, target):
+        self.write("af-state.json", json.dumps({"schema": "af-state/1", "phase": "test", "target": target}))
+
+    def test_only_the_target_project_counts_as_coverage(self):
+        # final review item 9: a stale project left after a gate-2 target change is not coverage
+        self.state("playwright")
+        self.assertEqual(self.codes().count("TR3"), 2)   # `sample` is not the target: both approved TCs uncovered
+        for tid in ("tc001_signIn", "tc002_readRows"):
+            self.assertIn(tid, self.read(JAVA))
+        shutil.copytree(self.p("03-Implementation", "sample"), self.p("03-Implementation", "playwright"))
+        self.assertEqual(self.codes(), [])
+
+    def test_stale_project_methods_are_not_orphans_of_the_target(self):
+        self.write(JAVA, self.read(JAVA).replace("tc002_readRows", "tc099_stale"))
+        self.assertIn("TR4", self.codes())                # no state: every project is scanned, as before
+        self.state("playwright")
+        self.assertNotIn("TR4", self.codes())             # the stale project is out of the picture
+
+    def test_state_without_a_target_scans_every_project(self):
+        self.state(None)
+        self.assertEqual(self.codes(), [])
+        self.write("af-state.json", "not json")
+        self.assertEqual(self.codes(), [])
+
+    def test_ae_target_tc_map_unchanged(self):
+        self.state("ae")
+        self.assertEqual(self.codes().count("TR3"), 2)
+        self.write("04-Testing/iteration-1/tc-map.json", json.dumps({"TC-001": "simulate_flow:TC-001",
+                                                                     "TC-002": "simulate_flow:TC-002"}))
+        self.assertEqual(self.codes(), [])
+
+    def test_java_package_named_target_or_raw_is_scanned(self):
+        self.state("sample")                              # not a real target name: falls back to every project
+        for pkg in ("target", "raw"):
+            src = self.p("03-Implementation", "sample", "src", "test", "java", "demo", pkg, "SampleTest.java")
+            os.makedirs(os.path.dirname(src), exist_ok=True)
+            shutil.move(self.p(JAVA), src)
+            self.assertEqual(self.codes(), [], pkg)
+            shutil.move(src, self.p(JAVA))
+
     def test_ae_tc_map_counts_as_test(self):
         self.write(JAVA, self.read(JAVA).replace("tc002_readRows", "other"))
         self.write("04-Testing/iteration-1/tc-map.json", json.dumps({"TC-002": "WF_read"}))

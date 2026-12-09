@@ -154,7 +154,7 @@ python -I -B "<orch>/scripts/af_state.py" . show
 | Check | Required result in this phase |
 |---|---|
 | `validate_contract.py` on all three files | exit 0 (and the files are unchanged) |
-| `trace_check.py` | exit 1 with **only `TR3`** lines (approved cases have no test until phase 3). Any `TR0`, `TR1`, `TR2` or `TR6` is a defect: report it as a question, do not edit the approved files |
+| `trace_check.py` | exit 1 with **only `TR3`** lines (approved cases have no test until phase 3), plus `TR6` for exactly the cases the owner left `draft` at gate 1 (a partial yes; none when gate 1 approved every case). Any `TR0`, `TR1` or `TR2` is a defect: report it as a question, do not edit the approved files |
 | `leak_check.py` | exit 0 |
 | `af_state.py show` | `phase=design target=- … design=pending` |
 
@@ -191,10 +191,12 @@ When the owner (the process owner, in their own message) answers the blocking qu
 
 1. Write the answers into design.md (§8 as owner decisions, §9 marked answered). An answer that changes a
    requirement goes back to requirements as a question; do not edit the approved files here.
-2. Run `python -I -B "<orch>/scripts/af_state.py" . target <t>` **first**.
-3. Then `python -I -B "<orch>/scripts/af_state.py" . approve design`, with `--ae-scratch-unseal` **only** if the
+2. Run `python -I -B "<core>/scripts/leak_check.py" .` again, now that the owner's words are in design.md; it must
+   exit 0 before you go on and before the reply (an answer can carry a recorded value).
+3. Run `python -I -B "<orch>/scripts/af_state.py" . target <t>` **first**.
+4. Then `python -I -B "<orch>/scripts/af_state.py" . approve design`, with `--ae-scratch-unseal` **only** if the
    owner said yes to that question.
-4. **Never run `advance`.** The move to implement belongs to af-orchestrator.
+5. **Never run `advance`.** The move to implement belongs to af-orchestrator.
 
 ## Finish checklist (before replying)
 
@@ -209,7 +211,7 @@ When the owner (the process owner, in their own message) answers the blocking qu
 - [ ] New ASM- and Q- ids are above the highest existing ones. Open Qs are carried.
 - [ ] Target `ae`: the handoff file in `02-Design/` with the marker filled and no placeholders; no `.psw`/`.psp`;
       the unseal question is in the batch.
-- [ ] Checks run: validators 0, `trace_check` only `TR3`, `leak_check` 0, `show` → `target=- design=pending`.
+- [ ] Checks run: validators 0, `trace_check` only `TR3` (and `TR6` for cases gate 1 left draft), `leak_check` 0, `show` → `target=- design=pending`.
 - [ ] The reply is one message with the decision, the scores, every blocking question, the open ones and the
       gate statement. It holds no recorded value or secret.
 

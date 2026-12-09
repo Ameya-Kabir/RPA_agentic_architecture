@@ -56,8 +56,10 @@ the shell that runs the build:
 set MAVEN_OPTS=-Djavax.net.ssl.trustStoreType=Windows-ROOT
 ```
 
-(PowerShell: `$env:MAVEN_OPTS = "-Djavax.net.ssl.trustStoreType=Windows-ROOT"`.) The plugin's own Maven runs (for example in `af-test`) add
-this on Windows themselves unless a trust store type is already set. Never disable certificate checks.
+(PowerShell: `$env:MAVEN_OPTS = "-Djavax.net.ssl.trustStoreType=Windows-ROOT"`.) Only the plugin's own test suite adds
+this option itself (on Windows, unless a trust store type is already set). Maven runs that an agent starts through
+`mvnw.cmd` do not: the skills (`af-gen-java-selenium`, `af-test`) tell the agent to set `MAVEN_OPTS`
+before running Maven, and setting it in your shell as above makes that unnecessary. Never disable certificate checks.
 
 ## Notes per target
 

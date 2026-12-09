@@ -335,7 +335,8 @@ The bounded `for` loop, the body flow call and the `Result` handling are the Sel
 ### E. Files and downloads — `download`
 
 `BrowserFactory.open(headless, downloadDir)` allows downloads. Playwright hands the download to the page, which
-saves it under its suggested name; no `FluentWait` and no folder polling:
+saves it under its suggested name, which the server chooses: the path is normalized and must stay inside
+`downloadDir`, else the step fails without echoing the name. No `FluentWait` and no folder polling:
 
 ```java
 @Override
@@ -344,7 +345,11 @@ public Path downloadExport(Path downloadDir, Duration t) {
         Locator link = Waits.clickable(page, locators, LOC_EXPORT_LINK, timeout);
         Download d = page.waitForDownload(new Page.WaitForDownloadOptions().setTimeout(Math.max(1L, t.toMillis())),
                 () -> PageActions.click(LOC_EXPORT_LINK, link, timeout));
-        Path target = downloadDir.resolve(d.suggestedFilename());
+        Path dir = downloadDir.toAbsolutePath().normalize();
+        Path target = dir.resolve(d.suggestedFilename()).normalize();   // the name comes from the server
+        if (!target.startsWith(dir) || target.equals(dir)) {              // "../x" or an absolute name escapes dir
+            throw new PageException.BrowserError(LOC_EXPORT_LINK, "UnsafeDownloadName");
+        }
         d.saveAs(target);
         return target;
     });

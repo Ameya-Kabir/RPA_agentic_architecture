@@ -173,7 +173,7 @@ Findings print as `<CODE> <severity> <path>: <message>`; exit 0 clean, 1 any err
 | `V3` | bad `LOC_` id, or undefined locator (step, `condition`, `over`) |
 | `V4` / `V5` | duplicate step id / step id not `<MOD>.Snnn` |
 | `V6` | unknown `goto` target |
-| `V7` | literal `value` without `${…}` or `"literal": true` |
+| `V7` | literal `value` (a string without `${…}`, or any non-null non-string such as a number or boolean) without `"literal": true` |
 | `V8` | `flow` names an unknown module |
 | `V9` | bad or duplicate module id; `call`/`loop` names an unknown module |
 | `V10` | action misses a required field |
@@ -182,7 +182,7 @@ Findings print as `<CODE> <severity> <path>: <message>`; exit 0 clean, 1 any err
 | `V13` | `${name}` in a strategy is neither a parameter nor an earlier `get_value` output |
 | `V14` | locator without strategies, `by` not allowed, or a frame `index` that is not a whole number (int ≥ 0 or a digit string, ≤ 9 digits) |
 | `V15` | `owner_literals` not a list, or an entry that is not a string, is empty, is over 40 chars, has a digit or `@`, or is a dynamic id |
-| `TCV0`–`TCV8` | test cases: schema, id, kind, page state, duplicate, no `reqs`, undefined locator (only with `--stepdoc`), bad req id / priority / origin, wrong type |
+| `TCV0`–`TCV8` | test cases: schema, id, kind, page state, duplicate, no `reqs`, undefined locator (only with `--stepdoc`), bad req id / priority / status (`draft` or `approved`) / origin, wrong type |
 | `ST0`–`ST6` | state: schema, phase, mode not `human`, `ae_scratch_unseal` misplaced, target, iteration counters, gates shape |
 | `RS0`–`RS2` | results: schema, verdict, case statuses |
 | `RQ1`–`RQ4` | requirements.md: missing section, duplicate id, REQ priority, malformed id |

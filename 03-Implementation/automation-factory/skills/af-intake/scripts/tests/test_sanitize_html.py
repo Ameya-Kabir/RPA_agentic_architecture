@@ -439,8 +439,8 @@ class LeakParityTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
     def place(self, name, html):
-        raw = os.path.join(self.tmp, "raw")
-        sani = os.path.join(self.tmp, "sanitized")
+        raw = os.path.join(self.tmp, "01-Resources", "raw")
+        sani = os.path.join(self.tmp, "01-Resources", "sanitized")
         os.makedirs(raw, exist_ok=True)
         os.makedirs(sani, exist_ok=True)
         with open(os.path.join(raw, name), "w", encoding="utf-8") as f:
@@ -526,8 +526,8 @@ class CliTests(unittest.TestCase):
         return code, out.getvalue()
 
     def test_cli_writes_utf8_and_prints_counts_only(self):
-        src = os.path.join(self.tmp, "raw", "p.html")
-        dst = os.path.join(self.tmp, "sanitized", "p.html")
+        src = os.path.join(self.tmp, "01-Resources", "raw", "p.html")
+        dst = os.path.join(self.tmp, "01-Resources", "sanitized", "p.html")
         os.makedirs(os.path.dirname(src))
         with open(src, "w", encoding="utf-8-sig") as f:  # BOM on input
             f.write(read_fixture("page_login.html"))
@@ -556,8 +556,8 @@ class CliTests(unittest.TestCase):
 
     def test_cli_reads_utf16_like_the_gate(self):
         # fix round 4: input decoded by BOM through leak_check.read_text (UTF-16 here), output UTF-8
-        src = os.path.join(self.tmp, "raw", "p16.html")
-        dst = os.path.join(self.tmp, "sanitized", "p16.html")
+        src = os.path.join(self.tmp, "01-Resources", "raw", "p16.html")
+        dst = os.path.join(self.tmp, "01-Resources", "sanitized", "p16.html")
         os.makedirs(os.path.dirname(src))
         with open(src, "wb") as f:
             f.write(read_fixture("page_table.html").encode("utf-16"))
@@ -567,13 +567,13 @@ class CliTests(unittest.TestCase):
             data = f.read().decode("utf-8")
         self.assertIn("<h1>Referral Inbox</h1>", data)
         self.assertEqual(data, sh.sanitize_html(read_fixture("page_table.html"))[0])
-        values = leak_check.collect_recorded_values(os.path.join(self.tmp, "raw"))
+        values = leak_check.collect_recorded_values(os.path.join(self.tmp, "01-Resources", "raw"))
         self.assertIn("Jane Roe", values)
         self.assertEqual(leak_check.scan(self.tmp, values), [])
 
     def test_cli_self_check_error_writes_nothing(self):
-        src = os.path.join(self.tmp, "raw", "p.html")
-        dst = os.path.join(self.tmp, "sanitized", "p.html")
+        src = os.path.join(self.tmp, "01-Resources", "raw", "p.html")
+        dst = os.path.join(self.tmp, "01-Resources", "sanitized", "p.html")
         os.makedirs(os.path.dirname(src))
         with open(src, "w", encoding="utf-8") as f:
             f.write(UNSANITIZABLE)

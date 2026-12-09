@@ -2,7 +2,8 @@
 
 Usage: python -I -B trace_check.py <project_root>
 Reads <project_root>/02-Design/{requirements.md,test-cases.json,step-document.json} (spec 7.1), the test sources
-under 03-Implementation/*/src/test/java and 04-Testing/iteration-N/. Finding paths are relative to <project_root>.
+under 03-Implementation/<target>/src/test/java (target from af-state.json; every project when there is no state or
+target) and 04-Testing/iteration-N/. Finding paths are relative to <project_root>.
 Codes (all errors): TR0 missing input, TR1 REQ without TC, TR2 REQ without step,
 TR3 approved TC without test, TR4 test method for an unknown TC, TR5 TC failing in the latest iteration.
 TR6 (warn) TC still draft: not approved by the owner (a missing status counts as draft).
@@ -55,19 +56,36 @@ def _iterations(root):
     return sorted(out)
 
 
-def _java_methods(root):
-    """{'TC-001': [file, ...]} for tcNNN_ methods in 03-Implementation/*/src/test/java (tc000 ignored)."""
-    found = {}
+def state_target(root):
+    """`target` of <root>/af-state.json when it is a known target; None when the state is missing, unreadable or has none."""
+    data, err = _read_json(os.path.join(root, "af-state.json"))
+    target = data.get("target") if isinstance(data, dict) and not err else None
+    return target if isinstance(target, str) and target in afcore.TARGETS else None
+
+
+def test_projects(root, target=None):
+    """The project folders under 03-Implementation whose tests count: only 03-Implementation/<target> when the target
+    is known (a stale project left after a gate-2 target change is not coverage), else every folder."""
     impl = os.path.join(root, "03-Implementation")
     if not os.path.isdir(impl):
-        return found
+        return []
+    if target:
+        path = os.path.join(impl, target)
+        return [path] if os.path.isdir(path) else []
     with os.scandir(impl) as it:
-        projects = sorted(e.path for e in it if e.is_dir())
-    for proj in projects:
+        return sorted(e.path for e in it if e.is_dir())
+
+
+def _java_methods(root):
+    """{'TC-001': [file, ...]} for tcNNN_ methods in the target's src/test/java (tc000 ignored). The target comes from
+    af-state.json; without one every project under 03-Implementation is scanned."""
+    found = {}
+    for proj in test_projects(root, state_target(root)):
         tdir = os.path.join(proj, "src", "test", "java")
         if not os.path.isdir(tdir):
             continue
-        for path in afcore.walk_files(tdir, (".java",)):
+        # skip_dirs=(): a Java package may be called `target` or `raw`
+        for path in afcore.walk_files(tdir, (".java",), skip_dirs=()):
             with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
                 text = f.read()
             for m in METHOD_RE.finditer(text):

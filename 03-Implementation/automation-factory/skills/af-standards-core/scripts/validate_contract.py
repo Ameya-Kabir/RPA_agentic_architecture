@@ -20,7 +20,7 @@ PRIORITIES = ("P1", "P2", "P3")
 VERDICTS = ("PASS", "FAIL", "INCOMPLETE")
 CASE_STATUSES = ("pass", "fail", "skip")
 GOTO_KEYWORDS = ("next", "end", "abort")
-LOCATOR_ACTIONS = ("click", "set_value", "get_value", "select_option")
+TC_STATUSES = ("draft", "approved")  # a test case is born draft; a missing status counts as draft
 ORIGIN_RE = re.compile(r"requirements|test-iteration-\d+")
 
 # action -> required fields (V10)
@@ -128,7 +128,6 @@ def validate_stepdoc(doc):
                               "frame index must be a whole number (0 or more, at most 9 digits)"))
 
     # modules / steps
-    module_ids = []
     seen_steps = set()
     flow_order = doc.get("flow") if doc.get("flow") is not None else []
     if not isinstance(flow_order, list):
@@ -144,7 +143,6 @@ def validate_stepdoc(doc):
         if mid in by_id:
             out.append(_f("V9", "modules[%d]" % mi, "duplicate module id %s" % mid))
         by_id[mid] = m
-        module_ids.append(mid)
     all_step_ids = set()
     steps_of = {}
     for mi, m in modules_ok:
@@ -208,8 +206,12 @@ def validate_stepdoc(doc):
                             g not in GOTO_KEYWORDS and g not in all_step_ids and g not in by_id):
                         out.append(_f("V6", path, "unknown goto target %r" % (g,)))
             v = s.get("value")
-            if isinstance(v, str) and s.get("literal") is not True and not PARAM_RE.search(v):
-                out.append(_f("V7", path, "value is a literal; use ${parameter} or mark \"literal\": true"))
+            if s.get("literal") is not True:
+                if isinstance(v, str):
+                    if not PARAM_RE.search(v):
+                        out.append(_f("V7", path, "value is a literal; use ${parameter} or mark \"literal\": true"))
+                elif v is not None:  # a number, boolean, list or object is a literal too
+                    out.append(_f("V7", path, "value is a literal; use a ${parameter} string or mark \"literal\": true"))
 
     for fm in flow_order:
         if not isinstance(fm, str) or fm not in by_id:
@@ -324,6 +326,9 @@ def validate_testcases(doc, stepdoc=None):
                     out.append(_f("TCV7", path, "bad requirement id %r" % (r,)))
         if not isinstance(c.get("priority"), str) or c.get("priority") not in PRIORITIES:
             out.append(_f("TCV7", path, "priority must be P1, P2 or P3"))
+        if c.get("status") is not None and (not isinstance(c.get("status"), str)
+                                            or c.get("status") not in TC_STATUSES):
+            out.append(_f("TCV7", path, "status must be 'draft' or 'approved'"))
         if not ORIGIN_RE.fullmatch(str(c.get("origin", ""))):
             out.append(_f("TCV7", path, "origin must be 'requirements' or 'test-iteration-<n>'"))
         ps = c.get("page_states") or {}

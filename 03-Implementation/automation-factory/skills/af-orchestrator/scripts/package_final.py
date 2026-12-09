@@ -110,17 +110,15 @@ def _artefact(root, target):
     return ("jar", jar) if jar else None
 
 
-def _test_methods(root):
-    """{'TC-005': ['ArrivalsSearchFlowTest.tc005_name', ...]} from 03-Implementation/*/src/test/java (tc000 skipped)."""
+def _test_methods(root, target=None):
+    """{'TC-005': ['ArrivalsSearchFlowTest.tc005_name', ...]} from 03-Implementation/<target>/src/test/java (tc000
+    skipped); only the target's project, so a stale project of another target is not traced."""
     out = {}
-    impl = os.path.join(root, "03-Implementation")
-    if not os.path.isdir(impl):
-        return out
-    for proj in sorted(e.path for e in os.scandir(impl) if e.is_dir()):
+    for proj in trace_check.test_projects(root, target):
         tdir = os.path.join(proj, "src", "test", "java")
         if not os.path.isdir(tdir):
             continue
-        for path in afcore.walk_files(tdir, (".java",)):
+        for path in afcore.walk_files(tdir, (".java",), skip_dirs=()):  # a Java package may be called target or raw
             cls = os.path.splitext(os.path.basename(path))[0]
             with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
                 text = f.read()
@@ -326,7 +324,7 @@ def package(project_root):
     with open(os.path.join(design, "requirements.md"), "r", encoding="utf-8-sig") as f:
         req_rows = afcore.parse_id_table(f.read(), "REQ")
     res = results.get("cases") or {}
-    methods = _test_methods(root)
+    methods = _test_methods(root, target)
     project = state["project"]
     counts = {}
     for c in cases:
