@@ -148,8 +148,12 @@ class StateTests(unittest.TestCase):
 
     def test_target_must_be_known(self):
         s = af_state.new_state("P", ["journey"])
-        with self.assertRaises(StateError):
+        af_state.advance(s, "requirements", now=T)
+        af_state.approve(s, "requirements", now=T)
+        af_state.advance(s, "design", now=T)   # the phase in which a target may be set
+        with self.assertRaises(StateError) as cm:
             af_state.set_target(s, "cobol", now=T)
+        self.assertIn("unknown target", str(cm.exception))
 
     def test_final_requires_target(self):
         s = at_test()
@@ -167,9 +171,13 @@ class StateTests(unittest.TestCase):
 
     def test_ae_scratch_unseal_flag_only_with_design_gate(self):
         s = af_state.new_state("P", ["journey"])
-        with self.assertRaises(StateError):
+        af_state.advance(s, "requirements", now=T)
+        with self.assertRaises(StateError) as cm:
             af_state.approve(s, "requirements", ae_scratch_unseal=True, now=T)
+        self.assertIn("ae_scratch_unseal", str(cm.exception))
         self.assertNotIn("ae_scratch_unseal", s["gates"]["requirements"])
+        af_state.approve(s, "requirements", now=T)
+        af_state.advance(s, "design", now=T)
         af_state.approve(s, "design", ae_scratch_unseal=True, now=T)
         self.assertIs(s["gates"]["design"]["ae_scratch_unseal"], True)
         af_state.approve(s, "design", ae_scratch_unseal=False, now=T)
@@ -177,6 +185,82 @@ class StateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             af_state.save(d, s)
             self.assertEqual(af_state.load(d)["gates"]["design"]["status"], "approved")
+
+    # final review item 2: a gate is approved, and the target set, only in the phase that owns it
+
+    def test_approve_requirements_only_in_requirements_phase(self):
+        s = af_state.new_state("P", ["journey"])
+        for phase in ("intake", "design", "implement", "test", "final", "done"):
+            s["phase"] = phase
+            before = dict(s["gates"]["requirements"])
+            with self.assertRaises(StateError) as cm:
+                af_state.approve(s, "requirements", now=T)
+            self.assertIn("requirements", str(cm.exception))
+            self.assertEqual(s["gates"]["requirements"], before)
+        s["phase"] = "requirements"
+        af_state.approve(s, "requirements", now=T)
+        self.assertEqual(s["gates"]["requirements"]["status"], "approved")
+
+    def test_approve_design_only_in_design_phase(self):
+        s = af_state.new_state("P", ["journey"])
+        for phase in ("intake", "requirements", "implement", "test", "final", "done"):
+            s["phase"] = phase
+            with self.assertRaises(StateError):
+                af_state.approve(s, "design", now=T)
+            with self.assertRaises(StateError):
+                af_state.approve(s, "design", ae_scratch_unseal=True, now=T)
+            self.assertEqual(s["gates"]["design"], {"status": "pending", "mode": "human"})
+        s["phase"] = "design"
+        af_state.approve(s, "design", now=T)
+        self.assertEqual(s["gates"]["design"]["status"], "approved")
+
+    def test_target_only_in_design_phase(self):
+        s = af_state.new_state("P", ["journey"])
+        for phase in ("intake", "requirements", "implement", "test", "final", "done"):
+            s["phase"] = phase
+            with self.assertRaises(StateError):
+                af_state.set_target(s, "ae", now=T)
+            self.assertIsNone(s["target"])
+        s["phase"] = "design"
+        af_state.set_target(s, "ae", now=T)
+        self.assertEqual(s["target"], "ae")
+
+    def test_rejected_write_adds_no_history(self):
+        s = af_state.new_state("P", ["journey"])
+        n = len(s["history"])
+        for call in (lambda: af_state.approve(s, "design", now=T), lambda: af_state.set_target(s, "ae", now=T)):
+            with self.assertRaises(StateError):
+                call()
+        self.assertEqual(len(s["history"]), n)
+
+    def test_cli_reviewer_sequence_in_requirements_phase(self):
+        # approve design / target succeeded in phase requirements, then advance design + implement walked on
+        with tempfile.TemporaryDirectory() as d:
+            af_state.save(d, af_state.new_state("P", ["journey"]))
+            self.assertEqual(af_state.main([d, "advance", "requirements"]), 0)
+            before = af_state.load(d)
+            self.assertEqual(af_state.main([d, "approve", "design"]), 1)
+            self.assertEqual(af_state.main([d, "target", "java-selenium"]), 1)
+            self.assertEqual(af_state.main([d, "advance", "design"]), 1)    # requirements gate still pending
+            self.assertEqual(af_state.main([d, "advance", "implement"]), 1)
+            self.assertEqual(af_state.load(d), before)                       # nothing written
+            self.assertEqual(af_state.main([d, "approve", "requirements"]), 0)
+            self.assertEqual(af_state.main([d, "advance", "design"]), 0)
+            self.assertEqual(af_state.main([d, "target", "java-selenium"]), 0)
+            self.assertEqual(af_state.main([d, "approve", "design"]), 0)
+            self.assertEqual(af_state.main([d, "advance", "implement"]), 0)
+            self.assertEqual(af_state.main([d, "target", "ae"]), 1)          # not any more once in implement
+            self.assertEqual(af_state.load(d)["target"], "java-selenium")
+
+    def test_back_to_design_allows_a_new_target_and_approval(self):
+        s = at_design_approved()
+        af_state.set_target(s, "playwright", now=T)
+        af_state.advance(s, "implement", now=T)
+        af_state.advance(s, "design", reason="owner switched technology", now=T)
+        af_state.set_target(s, "java-selenium", now=T)
+        af_state.approve(s, "design", now=T)
+        af_state.advance(s, "implement", now=T)
+        self.assertEqual(s["target"], "java-selenium")
 
     def test_load_rejects_corrupt(self):
         import json

@@ -49,7 +49,8 @@ recognised by its extension. JSON is read as UTF-8 (BOM tolerated) and written a
 - Moves: `intake→requirements→design→implement→test→final→done`; `test→implement` while
   `iteration < max_iterations`; any phase → an earlier phase on owner request (logged).
   `requirements→design` needs `gates.requirements.status == "approved"`; `design→implement` needs
-  `gates.design.status == "approved"`.
+  `gates.design.status == "approved"`. `approve requirements` is valid only in phase `requirements`, and `approve design`
+  and `target` only in phase `design`.
 - `gates.*.mode` is `human` only (`auto` is reserved and rejected). `ae_scratch_unseal` is allowed only as a
   boolean under `gates.design`.
 - Written only through `af_state.py` (`init`, `show`, `advance <phase>`, `approve <gate>`, `iterate`,

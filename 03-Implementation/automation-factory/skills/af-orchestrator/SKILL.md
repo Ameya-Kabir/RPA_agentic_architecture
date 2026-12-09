@@ -29,7 +29,8 @@ the phase skills write.
 
 | Writes | Never writes |
 |---|---|
-| the workspace (`init_workspace.py`) and `af-state.json`, only through `af_state.py` | a hand-edited `af-state.json`; `approve` or `target` on its own judgement |
+| the workspace (`init_workspace.py`) and `af-state.json`, only through `af_state.py` | a hand-edited `af-state.json`; `approve` or `target` on its own judgement, or outside its phase (the script refuses) |
+| target `ae`, during `implement`: `03-Implementation/ae/af-step-map.json`, from the step names `ae-workflow-gen` chose (`references/phases.md`, AE notes) | AE workflow files themselves (external skills write and seal them) |
 | `05-Final_Solution/*` through `package_final.py`; `kb-proposals.md` text at the end | `02-Design/*` outside the phase that owns it; code, tests, fixtures |
 | the single batched message at each gate | a second message to the owner for the same gate |
 | nothing outside `<root>` | helper files; sniffing inputs uses inline one-liners that print counts only |
@@ -80,7 +81,7 @@ A folder can hold several modes; the state lists each once. Then:
 | `intake` | `af-intake` | its exit contract; **you** `advance requirements` |
 | `requirements` | `af-requirements` (it runs `approve requirements` after the owner's yes) | gate 1 (Step 4); then **you** `advance design` |
 | `design` | `af-design` (it runs `target`, then `approve design`) | gate 2 (Step 4); then **you** `advance implement` |
-| `implement` | generator for the target: `af-gen-java-selenium`, `af-gen-playwright`, or `ae-automation-designer` then `ae-workflow-gen` | code builds, lint clean; **you** `advance test` |
+| `implement` | generator for the target: `af-gen-java-selenium`, `af-gen-playwright`, or `ae-automation-designer` then `ae-workflow-gen`; target `ae`: **you** then write `03-Implementation/ae/af-step-map.json` from the step names `ae-workflow-gen` chose | code builds, lint clean (`ae`: the step map exists and names every locator step); **you** `advance test` |
 | `test` | `af-test` (it runs `iterate` or `advance final`) | its reply; Step 5 |
 | `final` | `package_final.py` (Step 6; it runs `advance done`) | PF1-PF5 clean |
 | `done` | nothing | say so; offer a moved-back change only on the owner's request |
@@ -98,7 +99,9 @@ Gate 1 after requirements, gate 2 after design (`references/gates.md`). At each 
    names found in Step 2, and says "none" is a valid answer.
 3. Stop. Do not run the next phase in the same turn.
 4. When the owner answers: `af_state.py log` their words; hand to the phase skill, which runs the gate's `approve`
-   (and, at gate 2, `target`; `--ae-scratch-unseal` only if they said it). At gate 1 you also run
+   (and, at gate 2, `target`; `--ae-scratch-unseal` only if they said it). Both run in the gate's own phase, before
+   the `advance`: `approve requirements` in `requirements`, `target` and `approve design` in `design`; `af_state.py`
+   refuses them anywhere else. At gate 1 you also run
    `af_state.py <root> domain-skills <a,b|none>` with exactly their choice (installed names only; it is validated
    and logged); never a skill you guessed. Then you `advance` (Step 3).
 

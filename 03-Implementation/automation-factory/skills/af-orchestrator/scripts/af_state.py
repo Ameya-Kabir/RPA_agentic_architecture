@@ -4,6 +4,8 @@
 CLI: af_state.py <root> show | advance <phase> [--reason R] | approve <gate> [--ae-scratch-unseal]
                         | target <t> | iterate | log <event>
                         | domain-skills <a,b,...|none>
+Every write validates the move: `approve requirements` only in phase requirements, `approve design` and `target` only
+in phase design (go back with `advance <phase> --reason`, which resets the gates, to change them later).
 Errors print 'ST-CLI error <path>: <message>' and exit 1.
 """
 import argparse
@@ -20,6 +22,8 @@ import validate_contract  # noqa: E402
 STATE_FILE = "af-state.json"
 INPUT_MODES = ("journey", "html", "brd", "stepdoc")
 GATES = ("requirements", "design")
+GATE_PHASE = {"requirements": "requirements", "design": "design"}  # a gate is approved only in its own phase
+TARGET_PHASE = "design"                                              # the target is set at the design gate
 
 
 class StateError(Exception):
@@ -115,6 +119,9 @@ def approve(state, gate, ae_scratch_unseal=False, now=None):
         raise StateError("unknown gate '%s' (expected %s)" % (gate, ", ".join(GATES)))
     if ae_scratch_unseal and gate != "design":
         raise StateError("ae_scratch_unseal is valid only with the design gate")
+    if state["phase"] != GATE_PHASE[gate]:
+        raise StateError("the %s gate is approved only in phase '%s' (phase is '%s')"
+                         % (gate, GATE_PHASE[gate], state["phase"]))
     g = state.setdefault("gates", {}).setdefault(gate, {"mode": "human"})
     g["status"] = "approved"
     g.setdefault("mode", "human")
@@ -127,6 +134,8 @@ def approve(state, gate, ae_scratch_unseal=False, now=None):
 def set_target(state, target, now=None):
     if target not in afcore.TARGETS:
         raise StateError("unknown target '%s' (expected %s)" % (target, ", ".join(afcore.TARGETS)))
+    if state["phase"] != TARGET_PHASE:
+        raise StateError("the target is set only in phase '%s' (phase is '%s')" % (TARGET_PHASE, state["phase"]))
     state["target"] = target
     _log(state, "target set to %s" % target, now)
     return state

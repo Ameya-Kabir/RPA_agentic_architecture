@@ -44,6 +44,10 @@ af_state.py <root> domain-skills <a,b|none>                                     
 af_state.py <root> advance design                                                    # you, the next phase
 ```
 
+Each write is valid only in its phase, before the `advance` it unlocks: `approve requirements` in `requirements`,
+`target` and `approve design` in `design`. `af_state.py` refuses them in any other phase (after a move back, the gate
+is `pending` again and is approved again in its own phase).
+
 `domain-skills` accepts only installed skill names (folders with a `SKILL.md`, never an `af-` skill), rejects the
 rest, and logs the choice; "none" clears. Never a name you inferred.
 
