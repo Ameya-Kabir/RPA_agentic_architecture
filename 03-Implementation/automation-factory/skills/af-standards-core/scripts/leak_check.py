@@ -17,12 +17,18 @@ Collects recorded values (spec section 12) from raw inputs (default <root>/01-Re
   is not a test hook (afcore.TEST_HOOK_ATTRS), any dynamic value);
   href/src URL values (query/fragment values, dynamic path segments); dynamic id / name / class / data-* tokens.
 Values shorter than 4 chars and true/false/null/none (and sanitize_html's marker [text]) are ignored. Then every
-text file of the project (outside raw/target/.git/node_modules/.venv/__pycache__) is searched for each value, raw or
+file of the project that decodes as text (no NUL in its first 8 KB, or a UTF-16/UTF-32 byte-order mark; any extension
+or none: .bat, .sh, .sql, .env, .log, .kt, a Dockerfile) is searched for each value, raw or
 JSON/HTML/XML/URL-escaped, and in canonical form (any afcore.canon_variants of the value in any of the file
 text's; ValueMatcher); for .html/.htm/.xhtml/.mhtml also in both rendered views (text joined across every tag, and
 spaced at every tag), and each value's canon variant with all whitespace removed in the joined view's with all
 whitespace removed (a rendering that needs a space at one tag and a join at another). Lengths are tested before
 invisible characters are stripped. Files are decoded by BOM (read_text).
+Only two things are skipped, by path and never by bare folder name: the raw inputs (<root>/01-Resources/raw, and an
+explicit --raw folder) and the build output `target/` of a Maven project under <root>/03-Implementation (a folder
+named target beside a pom.xml). A `.git`, `node_modules` or `__pycache__` folder, or a `raw`/`target` folder anywhere
+else, is scanned. Known limits: values shorter than 4 characters are not searched, and a `.mhtml` body that is
+quoted-printable or base64 is searched as written, not decoded.
 Findings name the file and `recorded value #k (length n)`; the value itself is never printed.
 LK0 unreadable input, LK1 leak, LK2 nothing to check against (warn by default, error with --raw), LK3 step
 document invalid so its owner literals were ignored (warn).
@@ -34,7 +40,6 @@ import argparse
 import codecs
 import html as htmlmod
 import html.parser
-import inspect
 import json
 import os
 import re
@@ -50,11 +55,9 @@ MIN_LEN = 4
 # "[text]" is sanitize_html's marker for a replaced text node: never recorded data (a re-sanitized page holds it).
 _IGNORED = frozenset(("true", "false", "null", "none", "[text]"))
 IGNORED = _IGNORED
-TEXT_EXTS = (".json", ".md", ".java", ".html", ".htm", ".xhtml", ".mhtml", ".txt", ".xml", ".properties", ".csv",
-             ".yaml", ".yml", ".psw", ".psp", ".js", ".ts", ".py")
 HTML_EXTS = (".html", ".htm", ".xhtml", ".mhtml")  # also matched in their rendered views
-SKIP_DIRS = tuple(inspect.signature(afcore.walk_files).parameters["skip_dirs"].default) + (
-    "node_modules", ".venv", "__pycache__")
+TEXT_PROBE = 8192  # a file with a NUL in its first TEXT_PROBE bytes (and no UTF-16/32 BOM) is binary
+_WIDE_BOMS = (codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE, codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
 _ATTR_FIELDS = ("id", "name", "className")
 _XPATH_FIELDS = ("xPath", "iframeXPath")
 _XPATH_LIST_FIELDS = ("allPossibleXPaths",)
@@ -694,21 +697,56 @@ class ValueMatcher:
 _read_text = read_text
 
 
+def is_text_file(path):
+    """True when `path` decodes as text: a UTF-16/UTF-32 BOM, or no NUL in the first TEXT_PROBE bytes. An unreadable
+    file counts as text so that the scan reports it (LK0) instead of skipping it."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(TEXT_PROBE)
+    except OSError:
+        return True
+    return head.startswith(_WIDE_BOMS) or b"\x00" not in head
+
+
+def text_files(project_root, exclude=()):
+    """Every text file under `project_root`, sorted, except the raw inputs and a Maven project's build output.
+
+    Skipped, by path (never by a bare folder name): <root>/01-Resources/raw, any `exclude` folder, and `target/` beside
+    a pom.xml anywhere under <root>/03-Implementation. Files that are not text (see is_text_file) are left out.
+    """
+    root = os.path.abspath(project_root)
+    skip = [os.path.join(root, "01-Resources", "raw")] + [e for e in exclude if e]
+    impl = os.path.join(root, "03-Implementation")
+    out = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        keep = []
+        for d in sorted(dirnames):
+            full = os.path.join(dirpath, d)
+            if any(_is_within(full, e) for e in skip):
+                continue
+            if d == "target" and _is_within(full, impl) and os.path.isfile(os.path.join(dirpath, "pom.xml")):
+                continue
+            keep.append(d)
+        dirnames[:] = keep
+        for fn in sorted(filenames):
+            path = os.path.join(dirpath, fn)
+            if not any(_is_within(path, e) for e in skip) and is_text_file(path):
+                out.append(path)
+    return out
+
+
 def scan(project_root, values, owner_literals=frozenset(), exclude=()):
-    """LK1 error per (file, value) pair found (ValueMatcher), in a text file outside the skipped dirs.
+    """LK1 error per (file, value) pair found (ValueMatcher), in a text file (text_files: all but raw and build output).
 
     The canon variants of the file text (and of its rendered views) are computed once per file, the value forms
     and indexes once per scan; each (file, value) pair is reported once. A value equal to an
     owner literal, exactly or in canonical form, is dropped; nothing else is.
     """
     m = ValueMatcher(values, owner_literals)
-    excl = [os.path.join(project_root, "01-Resources", "raw")] + list(exclude)
     findings = []
     if not m.values:
         return findings
-    for path in afcore.walk_files(project_root, TEXT_EXTS, skip_dirs=SKIP_DIRS):
-        if any(_is_within(path, e) for e in excl):
-            continue
+    for path in text_files(project_root, exclude):
         rel = os.path.relpath(path, project_root).replace(os.sep, "/")
         try:
             text = read_text(path)

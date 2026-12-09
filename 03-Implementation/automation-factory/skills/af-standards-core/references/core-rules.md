@@ -145,7 +145,8 @@ test-hook names are locator attributes on the journey side (XPath/CSS allowlist,
 - `journey_to_stepdoc.py` uses a canon-aware taint (`locator_rules.Taint`) and, before writing, searches the step
   document and the notes for every value the gate collects from the journeys with `leak_check.ValueMatcher`; any
   hit is `J4` ("output failed self-check: N values", no value named) and nothing is written.
-- Values of ≥ 4 chars (not `true/false/null/none`, nor the sanitizer's marker `[text]`) are searched in every other text file of the project, raw and
+- Values of ≥ 4 chars (not `true/false/null/none`, nor the sanitizer's marker `[text]`) are searched in every other file of the project that decodes as text (any extension or none: no NUL in the first
+  8 KB, or a UTF-16/32 byte-order mark), raw and
   JSON-escaped (ASCII and non-ASCII), HTML/XML-escaped and URL-encoded (`quote`, `quote_plus`), and in canonical
   form: `afcore.canon(value)` (`unquote_plus` and `html.unescape` alternated until stable, at most 6 passes,
   zero-width characters U+200B/U+200C/U+200D/U+2060/U+FEFF and the soft hyphen U+00AD removed, whitespace
@@ -156,7 +157,11 @@ test-hook names are locator attributes on the journey side (XPath/CSS allowlist,
   Each (file, value) pair is reported once. Raw pages and scanned files are
   decoded by their byte-order mark (`leak_check.read_text`: UTF-32/UTF-16, else UTF-8); `sanitize_html.py` and
   `html_inventory.py` read their input the same way. The scan skips
-  `target`, `.git`, `raw`, `node_modules`, `.venv`, `__pycache__`.
+  only `<root>/01-Resources/raw` (and an explicit `--raw` folder) and the build output `target/` of a Maven project
+  under `<root>/03-Implementation` (a `target` folder beside a `pom.xml`), by path, never by bare folder name:
+  `.git`, `node_modules`, a `raw` or `target` folder anywhere else are scanned. **Known limits:** values shorter than
+  4 characters are not searched; a `.mhtml` body that is quoted-printable or base64 is searched as written, not
+  decoded; a binary file (a NUL in its first 8 KB, no UTF-16/32 BOM) is not read.
 - **No silent pass.** A missing raw folder, a `--raw` that is not a folder or is the project root or one of its
   parents, or a raw folder that yields nothing, is `LK2` (warn by default, error with `--raw`). `LK2` means
   nothing was checked; report it as such.

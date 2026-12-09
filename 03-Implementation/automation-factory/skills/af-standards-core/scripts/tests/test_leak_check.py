@@ -388,7 +388,8 @@ class ProjectTests(unittest.TestCase):
     def test_each_file_value_pair_once(self):
         self.write("src/A.java", "%s %s %s" % (USER, USER, EMAIL))
         self.write("notes.md", USER)
-        self.write("image.png", USER)  # not a text-like extension
+        with open(self.p("image.png"), "wb") as f:  # binary (a NUL in the first bytes): never scanned
+            f.write(bytes([0x89, 0x50, 0x4E, 0x47, 0, 0]) + USER.encode("ascii"))
         vals = leak_check.collect_recorded_values(self.p("01-Resources/raw"))
         got = sorted((f.path, f.message) for f in leak_check.scan(self.root, vals))
         self.assertEqual([p for p, _ in got], ["notes.md", "src/A.java", "src/A.java"])
@@ -396,18 +397,60 @@ class ProjectTests(unittest.TestCase):
 
     def test_ignores_raw_dir(self):
         self.write("01-Resources/raw/copy.txt", USER)
-        self.write("x/raw/also.txt", USER)
-        self.write("target/out.txt", USER)
-        self.write(".git/log.txt", USER)
+        self.write("01-Resources/raw/sub/deeper/copy.log", USER)
+        self.write("03-Implementation/app/pom.xml", "<project/>")
+        self.write("03-Implementation/app/target/out.txt", USER)
         vals = leak_check.collect_recorded_values(self.p("01-Resources/raw"))
         self.assertEqual(leak_check.scan(self.root, vals), [])
 
-    def test_skips_node_modules_venv_pycache(self):
-        for d in ("node_modules/pkg", ".venv/lib", "src/__pycache__", "a/target", ".git"):
-            self.write(d + "/f.js", USER)
-        self.write("src/ok.js", "nothing here")
-        self.assertEqual(self.run_cli(self.root)[0], 0)
-        self.assertTrue({"node_modules", ".venv", "__pycache__", "target", ".git", "raw"} <= set(leak_check.SKIP_DIRS))
+    def test_scans_everything_but_raw_inputs_and_maven_build_output(self):
+        # final review item 5: no bare-name skips; only <root>/01-Resources/raw and a Maven project's target/
+        poms = ("03-Implementation/app/pom.xml",)
+        leaks = ("x/raw/also.txt", "target/out.txt", ".git/COMMIT_EDITMSG", "node_modules/pkg/f.js",
+                 ".venv/lib/f.py", "src/__pycache__/f.txt", "raw/top.txt", "01-Resources/raw2/n.txt",
+                 "01-Resources/sanitized/raw/n.txt", "03-Implementation/notmaven/target/x.txt",
+                 "03-Implementation/app/src/target/c.txt", "03-Implementation/app/raw/d.txt")
+        for rel in poms:
+            self.write(rel, "<project/>")
+        for rel in leaks:
+            self.write(rel, USER)
+        vals = leak_check.collect_recorded_values(self.p("01-Resources/raw"))
+        self.assertEqual(sorted(f.path for f in leak_check.scan(self.root, vals)), sorted(leaks))
+
+    def test_maven_target_skipped_in_every_module_of_a_maven_project(self):
+        self.write("03-Implementation/java-selenium/pom.xml", "<project/>")
+        self.write("03-Implementation/java-selenium/target/surefire-reports/TEST-a.xml", USER)
+        self.write("03-Implementation/java-selenium/mod/pom.xml", "<project/>")
+        self.write("03-Implementation/java-selenium/mod/target/classes/b.properties", USER)
+        vals = leak_check.collect_recorded_values(self.p("01-Resources/raw"))
+        self.assertEqual(leak_check.scan(self.root, vals), [])
+        self.write("03-Implementation/java-selenium/target-notes.md", USER)   # a file, not the build folder
+        self.assertEqual([f.path for f in leak_check.scan(self.root, vals)],
+                         ["03-Implementation/java-selenium/target-notes.md"])
+
+    def test_every_extension_and_no_extension_is_scanned(self):
+        names = ("run.bat", "x.cmd", "a.ps1", "b.sh", "q.sql", "c.ini", "d.cfg", "e.conf", ".env", "f.toml", "g.tsv",
+                 "h.log", "K.kt", "mvnw", "Dockerfile", "notes", "my.weird.ext")
+        for n in names:
+            self.write("scripts/" + n, "echo %s" % USER)
+        vals = leak_check.collect_recorded_values(self.p("01-Resources/raw"))
+        got = sorted(f.path for f in leak_check.scan(self.root, vals))
+        self.assertEqual(got, sorted("scripts/" + n for n in names))
+
+    def test_binary_files_are_not_scanned_text_after_the_probe_is(self):
+        nul, user = bytes(1), USER.encode("ascii")
+        with open(self.p("a.jar"), "wb") as f:
+            f.write(b"PK" + bytes([3, 4]) + nul + nul + user)
+        with open(self.p("big.log"), "wb") as f:          # the first 8 KB is text: scanned as text, NUL later or not
+            f.write(b"a" * 9000 + user + nul + nul)
+        with open(self.p("utf16.dat"), "wb") as f:        # NULs everywhere, but a BOM says text
+            f.write((chr(0xFEFF) + USER).encode("utf-16"))
+        with open(self.p("nul_early.bin"), "wb") as f:    # NUL inside the probe: binary
+            f.write(b"x" * 100 + nul + user)
+        vals = leak_check.collect_recorded_values(self.p("01-Resources/raw"))
+        self.assertEqual(sorted(f.path for f in leak_check.scan(self.root, vals)), ["big.log", "utf16.dat"])
+        self.assertTrue(leak_check.is_text_file(self.p("utf16.dat")))
+        self.assertFalse(leak_check.is_text_file(self.p("a.jar")))
 
     def test_ignores_short_and_boolean(self):
         self.write("01-Resources/raw/j2.json", json.dumps(journey(
@@ -566,8 +609,8 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(sorted(f.path for f in leak_check.scan(self.root, {"KimLee"})), sorted(files))
         self.assertEqual([f.path for f in leak_check.scan(self.root, {"Kim Lee"}) if f.path == "endbr.html"],
                          ["endbr.html"])
-        self.assertIn(".xhtml", leak_check.TEXT_EXTS)
-        self.assertIn(".mhtml", leak_check.TEXT_EXTS)
+        self.assertIn(".xhtml", leak_check.HTML_EXTS)
+        self.assertIn(".mhtml", leak_check.HTML_EXTS)
 
     def test_mixed_boundary_join_caught(self):
         # Task 8b (N1): a rendering that needs a space at one tag boundary and a join at another is in neither
@@ -887,7 +930,7 @@ class ProjectTests(unittest.TestCase):
     def test_undecodable_bytes_tolerated(self):
         path = self.p("bin.txt")
         with open(path, "wb") as f:
-            f.write(b"\xff\x80\x00" + USER.encode("utf-8"))
+            f.write(bytes([0xFF, 0x80]) + USER.encode("utf-8"))  # undecodable, no NUL (a NUL in the first 8 KB: binary)
         vals = leak_check.collect_recorded_values(self.p("01-Resources/raw"))
         self.assertEqual([f.path for f in leak_check.scan(self.root, vals)], ["bin.txt"])
 

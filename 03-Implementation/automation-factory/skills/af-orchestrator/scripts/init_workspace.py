@@ -12,7 +12,8 @@ import af_state  # noqa: E402
 
 DIRS = ("01-Resources/raw", "01-Resources/sanitized", "02-Design/kb", "03-Implementation",
         "04-Testing", "05-Final_Solution")
-GITIGNORE = ("01-Resources/raw/", "**/target/", "**/*.log", "**/screenshots/")
+# ae-scratch/ is the unsealed copy of the AE project (it holds bot credentials); .env holds secrets.
+GITIGNORE = ("01-Resources/raw/", "**/target/", "**/*.log", "**/screenshots/", "**/ae-scratch/", ".env")
 
 
 def init_workspace(root, name, input_modes):

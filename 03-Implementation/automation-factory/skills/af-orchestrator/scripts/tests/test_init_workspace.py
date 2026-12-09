@@ -10,7 +10,7 @@ import init_workspace as iw  # noqa: E402
 
 DIRS = ["01-Resources/raw", "01-Resources/sanitized", "02-Design/kb", "03-Implementation",
         "04-Testing", "05-Final_Solution"]
-IGNORE = ["01-Resources/raw/", "**/target/", "**/*.log", "**/screenshots/"]
+IGNORE = ["01-Resources/raw/", "**/target/", "**/*.log", "**/screenshots/", "**/ae-scratch/", ".env"]
 
 
 class InitTests(unittest.TestCase):
@@ -23,6 +23,23 @@ class InitTests(unittest.TestCase):
                 self.assertEqual(f.read().splitlines(), IGNORE)
             s = af_state.load(d)
             self.assertEqual((s["phase"], s["project"], s["input_modes"]), ("intake", "Proj", ["journey", "html"]))
+
+    def test_gitignore_keeps_scratch_copies_and_env_files_out(self):
+        # the unsealed ae-scratch copy holds bot credentials; .env holds secrets (final review item 6)
+        with tempfile.TemporaryDirectory() as d:
+            iw.init_workspace(d, "Proj", ["journey"])
+            with open(os.path.join(d, ".gitignore"), encoding="utf-8") as f:
+                lines = f.read().splitlines()
+            for entry in ("**/ae-scratch/", ".env"):
+                self.assertIn(entry, lines)
+        with tempfile.TemporaryDirectory() as d:   # an older .gitignore without them gets them added once
+            with open(os.path.join(d, ".gitignore"), "w", encoding="utf-8") as f:
+                f.write(chr(10).join(["01-Resources/raw/", "**/target/", ""]))
+            iw.init_workspace(d, "Proj", ["journey"])
+            with open(os.path.join(d, ".gitignore"), encoding="utf-8") as f:
+                lines = f.read().splitlines()
+            self.assertEqual(lines.count("**/ae-scratch/"), 1)
+            self.assertEqual(lines.count(".env"), 1)
 
     def test_refuses_existing(self):
         with tempfile.TemporaryDirectory() as d:
