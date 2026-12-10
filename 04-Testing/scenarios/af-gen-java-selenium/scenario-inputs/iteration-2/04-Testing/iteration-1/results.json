@@ -1,0 +1,23 @@
+{
+  "schema": "af-results/1",
+  "iteration": 1,
+  "environment": {
+    "maven": true,
+    "browser": true
+  },
+  "cases": {
+    "TC-001": "pass",
+    "TC-002": "pass",
+    "TC-003": "pass",
+    "TC-004": "pass",
+    "TC-005": "pass",
+    "TC-006": "pass",
+    "TC-007": "pass",
+    "TC-008": "pass",
+    "TC-009": "pass",
+    "TC-010": "pass",
+    "TC-011": "fail",
+    "TC-012": "pass"
+  },
+  "verdict": "FAIL"
+}

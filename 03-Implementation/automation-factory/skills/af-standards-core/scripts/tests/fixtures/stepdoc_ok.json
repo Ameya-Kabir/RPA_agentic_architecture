@@ -1,0 +1,75 @@
+{
+  "schema": "af-stepdoc/1",
+  "meta": {"project": "Sample_Portal_Intake", "status": "draft",
+           "sources": [{"kind": "journey", "file": "01-Resources/sanitized/Login.json"}]},
+  "process": {
+    "name": "Sample_Portal_Intake",
+    "purpose": "Read new referrals from the portal in-basket",
+    "trigger": "schedule",
+    "parameters": [
+      {"name": "portal_url", "type": "string", "required": true, "secret": false, "description": "Login page"},
+      {"name": "portal_credentials", "type": "credential", "required": true, "secret": true, "description": "Portal user"},
+      {"name": "row_label", "type": "string", "required": false, "secret": false, "description": "Row caption"}
+    ],
+    "outputs": [{"name": "patient_name", "type": "string", "description": "From the detail page"}]
+  },
+  "locators": {
+    "LOC_user_id": {
+      "description": "User ID field",
+      "frames": [],
+      "strategies": [{"by": "id", "value": "Account_ID"},
+                     {"by": "xpath", "value": "//form[@name='loginForm']//input[@name='Account_ID']"}],
+      "source": "journey:Login.json#0"
+    },
+    "LOC_otp_code": {
+      "description": "One-time code field",
+      "frames": [],
+      "strategies": [{"by": "name", "value": "otp"}]
+    },
+    "LOC_submit": {
+      "description": "Sign in button",
+      "frames": [],
+      "strategies": [{"by": "css", "value": "button[type='submit']"},
+                     {"by": "xpath", "value": "/html/body/form/button"}]
+    },
+    "LOC_inbox_rows": {
+      "description": "In-basket rows",
+      "frames": [{"by": "index", "value": "0"}],
+      "strategies": [{"by": "css", "value": "tr.row"}]
+    },
+    "LOC_patient_name": {
+      "description": "Patient name on the detail page",
+      "frames": [],
+      "strategies": [{"by": "xpath", "value": "//td[@data-label='${row_label}']"}]
+    }
+  },
+  "modules": [
+    {"id": "MOD_login", "name": "Login", "role": "portal", "description": "Sign in to the portal",
+     "inputs": ["portal_url", "portal_credentials"], "outputs": [], "on_error": "abort",
+     "steps": [
+       {"id": "MOD_login.S010", "action": "navigate", "value": "${portal_url}", "reqs": ["REQ-001"]},
+       {"id": "MOD_login.S020", "action": "set_value", "locator": "LOC_user_id",
+        "value": "${portal_credentials.username}", "reqs": ["REQ-001"]},
+       {"id": "MOD_login.S030", "action": "click", "locator": "LOC_submit", "reqs": ["REQ-001"]},
+       {"id": "MOD_login.S040", "action": "decision", "condition": "present:LOC_otp_code",
+        "branches": [{"when": "true", "goto": "MOD_inbox"}, {"when": "false", "goto": "next"}],
+        "reqs": ["REQ-002"]}
+     ]},
+    {"id": "MOD_inbox", "name": "Inbox", "role": "portal", "description": "Read in-basket rows",
+     "inputs": [], "outputs": [], "on_error": "abort",
+     "steps": [
+       {"id": "MOD_inbox.S010", "action": "wait", "condition": "visible", "timeout_s": 10,
+        "locator": "LOC_inbox_rows", "reqs": ["REQ-002"]},
+       {"id": "MOD_inbox.S020", "action": "loop", "over": "rows:LOC_inbox_rows",
+        "body": "MOD_patient_details", "max": 50, "reqs": ["REQ-003"]}
+     ]},
+    {"id": "MOD_patient_details", "name": "Patient details", "role": "portal", "description": "Capture details",
+     "inputs": [], "outputs": ["patient_name"], "on_error": "abort",
+     "steps": [
+       {"id": "MOD_patient_details.S010", "action": "get_value", "locator": "LOC_patient_name",
+        "output": "patient_name", "reqs": ["REQ-003"]}
+     ]}
+  ],
+  "flow": ["MOD_login", "MOD_inbox", "MOD_patient_details"],
+  "open_questions": [{"id": "Q-001", "text": "What ends the run when the in-basket is empty?", "blocking": true}]
+}

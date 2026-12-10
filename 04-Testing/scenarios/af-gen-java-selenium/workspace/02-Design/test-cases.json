@@ -1,0 +1,268 @@
+{
+  "schema": "af-testcases/1",
+  "cases": [
+    {
+      "id": "TC-001",
+      "title": "Normal afternoon confirms every listed parcel and reports the count",
+      "reqs": [
+        "REQ-001",
+        "REQ-003",
+        "REQ-005",
+        "REQ-006",
+        "REQ-007"
+      ],
+      "kind": "happy",
+      "priority": "P1",
+      "origin": "requirements",
+      "inputs": {
+        "depot_console_url": "http://localhost/fixture/tidewell/console.html",
+        "depot_code": "sample_depot",
+        "max_parcels_per_run": 40
+      },
+      "page_states": {
+        "LOC_parcel_rows": "rows:3",
+        "LOC_no_parcels_note": "absent",
+        "LOC_parcel_ref_cell": "value:sample_parcel_ref",
+        "LOC_germination_grade": "value:sample_grade_b"
+      },
+      "expected": "Result Complete (exit 0); parcels_confirmed = 3; germination_grade holds 3 entries (sample_grade_b)",
+      "status": "approved"
+    },
+    {
+      "id": "TC-002",
+      "title": "Sign-in with the operator account opens the navigation pane",
+      "reqs": [
+        "REQ-001"
+      ],
+      "kind": "happy",
+      "priority": "P1",
+      "origin": "requirements",
+      "inputs": {
+        "depot_console_url": "http://localhost/fixture/tidewell/console.html",
+        "depot_code": "sample_depot",
+        "max_parcels_per_run": 40
+      },
+      "page_states": {
+        "LOC_sign_in_rejected": "absent",
+        "LOC_arrivals_tab": "present"
+      },
+      "expected": "MOD_depot_sign_in Complete; the Arrivals button in frame twNav is visible",
+      "status": "approved"
+    },
+    {
+      "id": "TC-003",
+      "title": "Rejected sign-in stops before any parcel is touched",
+      "reqs": [
+        "REQ-002"
+      ],
+      "kind": "negative",
+      "priority": "P1",
+      "origin": "requirements",
+      "inputs": {
+        "depot_console_url": "http://localhost/fixture/tidewell/console.html",
+        "depot_code": "sample_depot",
+        "max_parcels_per_run": 40
+      },
+      "page_states": {
+        "LOC_sign_in_rejected": "present"
+      },
+      "expected": "Result Failure (exit 1) naming MOD_depot_sign_in; Arrivals never opened; parcels_confirmed = 0",
+      "status": "approved"
+    },
+    {
+      "id": "TC-004",
+      "title": "No parcels for the depot diverts the run with none confirmed",
+      "reqs": [
+        "REQ-004"
+      ],
+      "kind": "corner",
+      "priority": "P2",
+      "origin": "requirements",
+      "inputs": {
+        "depot_console_url": "http://localhost/fixture/tidewell/console.html",
+        "depot_code": "sample_depot",
+        "max_parcels_per_run": 40
+      },
+      "page_states": {
+        "LOC_no_parcels_note": "present",
+        "LOC_parcel_rows": "rows:0"
+      },
+      "expected": "Result Diverted (exit 2), nothing to do; parcels_confirmed = 0; no parcel opened",
+      "status": "approved"
+    },
+    {
+      "id": "TC-005",
+      "title": "More parcels than the safety limit diverts before touching any",
+      "reqs": [
+        "REQ-008"
+      ],
+      "kind": "corner",
+      "priority": "P1",
+      "origin": "requirements",
+      "inputs": {
+        "depot_console_url": "http://localhost/fixture/tidewell/console.html",
+        "depot_code": "sample_depot",
+        "max_parcels_per_run": 3
+      },
+      "page_states": {
+        "LOC_parcel_rows": "rows:4",
+        "LOC_no_parcels_note": "absent"
+      },
+      "expected": "Result Diverted (exit 2) naming MOD_arrivals_search; no parcel opened; parcels_confirmed = 0",
+      "status": "approved"
+    },
+    {
+      "id": "TC-006",
+      "title": "A redrawn Mark received button is pressed again and the parcel is confirmed",
+      "reqs": [
+        "REQ-011"
+      ],
+      "kind": "corner",
+      "priority": "P2",
+      "origin": "requirements",
+      "inputs": {
+        "depot_console_url": "http://localhost/fixture/tidewell/console.html",
+        "depot_code": "sample_depot",
+        "max_parcels_per_run": 40
+      },
+      "page_states": {
+        "LOC_mark_received": "error:stale",
+        "LOC_parcel_rows": "rows:1",
+        "LOC_parcel_ref_cell": "value:sample_parcel_ref",
+        "LOC_germination_grade": "value:sample_grade_b"
+      },
+      "expected": "MOD_parcel_check Complete; Mark received touched twice; the parcel counted once",
+      "status": "approved"
+    },
+    {
+      "id": "TC-007",
+      "title": "Loading banner that never clears fails the run",
+      "reqs": [
+        "REQ-009"
+      ],
+      "kind": "negative",
+      "priority": "P2",
+      "origin": "requirements",
+      "inputs": {
+        "depot_console_url": "http://localhost/fixture/tidewell/console.html",
+        "depot_code": "sample_depot",
+        "max_parcels_per_run": 40
+      },
+      "page_states": {
+        "LOC_loading_banner": "error:timeout"
+      },
+      "expected": "Result Failure (exit 1) naming MOD_arrivals_search; no parcel opened",
+      "status": "approved"
+    },
+    {
+      "id": "TC-008",
+      "title": "Expired session on a parcel fails without account or parcel data in the message",
+      "reqs": [
+        "REQ-009",
+        "REQ-010"
+      ],
+      "kind": "corner",
+      "priority": "P2",
+      "origin": "requirements",
+      "inputs": {
+        "depot_console_url": "http://localhost/fixture/tidewell/console.html",
+        "depot_code": "sample_depot",
+        "max_parcels_per_run": 40
+      },
+      "page_states": {
+        "LOC_germination_grade": "error:session_expired",
+        "LOC_parcel_ref_cell": "value:sample_parcel_ref"
+      },
+      "expected": "Result Failure (exit 1) naming MOD_parcel_check; the message holds no account name, password, parcel reference or grade",
+      "status": "approved"
+    },
+    {
+      "id": "TC-009",
+      "title": "Parcel detail in the nested pane gives its grade and accepts Mark received",
+      "reqs": [
+        "REQ-005",
+        "REQ-006",
+        "REQ-007"
+      ],
+      "kind": "happy",
+      "priority": "P1",
+      "origin": "requirements",
+      "inputs": {
+        "depot_console_url": "http://localhost/fixture/tidewell/console.html",
+        "depot_code": "sample_depot",
+        "max_parcels_per_run": 40
+      },
+      "page_states": {
+        "LOC_parcel_rows": "rows:3",
+        "LOC_parcel_ref_cell": "value:sample_parcel_ref",
+        "LOC_germination_grade": "value:sample_grade_b"
+      },
+      "expected": "MOD_parcel_check Complete for row 0: grade sample_grade_b read from frames twWork > twDetail, state shows Received, back on the arrivals list",
+      "status": "approved"
+    },
+    {
+      "id": "TC-010",
+      "title": "Depot is chosen and the search lists the arrivals",
+      "reqs": [
+        "REQ-003"
+      ],
+      "kind": "happy",
+      "priority": "P2",
+      "origin": "requirements",
+      "inputs": {
+        "depot_console_url": "http://localhost/fixture/tidewell/console.html",
+        "depot_code": "sample_depot",
+        "max_parcels_per_run": 40
+      },
+      "page_states": {
+        "LOC_loading_banner": "absent",
+        "LOC_parcel_rows": "rows:3"
+      },
+      "expected": "After Find parcels the loading banner clears and the arrivals list shows 3 rows",
+      "status": "approved"
+    },
+    {
+      "id": "TC-011",
+      "title": "Parcel state that never shows Received fails the run",
+      "reqs": [
+        "REQ-007",
+        "REQ-009"
+      ],
+      "kind": "negative",
+      "priority": "P2",
+      "origin": "requirements",
+      "inputs": {
+        "depot_console_url": "http://localhost/fixture/tidewell/console.html",
+        "depot_code": "sample_depot",
+        "max_parcels_per_run": 40
+      },
+      "page_states": {
+        "LOC_parcel_state_badge": "error:timeout",
+        "LOC_parcel_ref_cell": "value:sample_parcel_ref",
+        "LOC_germination_grade": "value:sample_grade_b"
+      },
+      "expected": "Result Failure (exit 1) naming MOD_parcel_check.S060; the parcel is not counted in parcels_confirmed",
+      "status": "approved"
+    },
+    {
+      "id": "TC-012",
+      "title": "A briefly covered Sign in button is pressed again",
+      "reqs": [
+        "REQ-011"
+      ],
+      "kind": "corner",
+      "priority": "P3",
+      "origin": "requirements",
+      "inputs": {
+        "depot_console_url": "http://localhost/fixture/tidewell/console.html",
+        "depot_code": "sample_depot",
+        "max_parcels_per_run": 40
+      },
+      "page_states": {
+        "LOC_sign_in_button": "error:not_clickable"
+      },
+      "expected": "MOD_depot_sign_in Complete; Sign in touched twice",
+      "status": "approved"
+    }
+  ]
+}

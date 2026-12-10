@@ -1,0 +1,114 @@
+{
+  "browser": "Google Chrome",
+  "URL": "https://portal.example.test/list/sort.asp?by=Owner+Desc",
+  "actions": [
+    {
+      "eventType": "Web Click",
+      "id": "",
+      "className": "sortable",
+      "tagName": "TH",
+      "cssSelector": "th.sortable",
+      "xPath": "//th[text()='Name']",
+      "absXPath": "/html/body/table/thead/tr/th[1]",
+      "name": "",
+      "iframeIndices": "",
+      "iframeXPath": "",
+      "stepName": "Name",
+      "value": "",
+      "linkText": "",
+      "allPossibleXPaths": [
+        "//th[text()='Name']"
+      ]
+    },
+    {
+      "eventType": "Web Click",
+      "id": "",
+      "className": "sortable",
+      "tagName": "TH",
+      "cssSelector": "th.sortable",
+      "xPath": "//th[text()='Date']",
+      "absXPath": "/html/body/table/thead/tr/th[2]",
+      "name": "",
+      "iframeIndices": "",
+      "iframeXPath": "",
+      "stepName": "Date",
+      "value": "",
+      "linkText": "",
+      "allPossibleXPaths": [
+        "//th[text()='Date']"
+      ]
+    },
+    {
+      "eventType": "Web Click",
+      "id": "",
+      "className": "sortable",
+      "tagName": "TH",
+      "cssSelector": "th.sortable",
+      "xPath": "//th[text()='Status']",
+      "absXPath": "/html/body/table/thead/tr/th[3]",
+      "name": "",
+      "iframeIndices": "",
+      "iframeXPath": "",
+      "stepName": "Status",
+      "value": "",
+      "linkText": "",
+      "allPossibleXPaths": [
+        "//th[text()='Status']"
+      ]
+    },
+    {
+      "eventType": "Web Click",
+      "id": "",
+      "className": "sortable",
+      "tagName": "TH",
+      "cssSelector": "th.sortable",
+      "xPath": "//th[text()='Type']",
+      "absXPath": "/html/body/table/thead/tr/th[4]",
+      "name": "",
+      "iframeIndices": "",
+      "iframeXPath": "",
+      "stepName": "Type",
+      "value": "",
+      "linkText": "",
+      "allPossibleXPaths": [
+        "//th[text()='Type']"
+      ]
+    },
+    {
+      "eventType": "Web Click",
+      "id": "",
+      "className": "sortable",
+      "tagName": "TH",
+      "cssSelector": "th.sortable",
+      "xPath": "//th[text()='Owner']",
+      "absXPath": "/html/body/table/thead/tr/th[5]",
+      "name": "",
+      "iframeIndices": "",
+      "iframeXPath": "",
+      "stepName": "Owner",
+      "value": "",
+      "linkText": "",
+      "allPossibleXPaths": [
+        "//th[text()='Owner']"
+      ]
+    },
+    {
+      "eventType": "Web Click",
+      "id": "",
+      "className": "sortable",
+      "tagName": "TH",
+      "cssSelector": "th.sortable",
+      "xPath": "//th[text()='Priority']",
+      "absXPath": "/html/body/table/thead/tr/th[6]",
+      "name": "",
+      "iframeIndices": "",
+      "iframeXPath": "",
+      "stepName": "Priority",
+      "value": "",
+      "linkText": "",
+      "allPossibleXPaths": [
+        "//th[text()='Priority']"
+      ]
+    }
+  ]
+}

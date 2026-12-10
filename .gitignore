@@ -1,8 +1,13 @@
 01-Resources/
 **/raw/
 **/target/
+**/ae-scratch/
 **/*.log
 **/screenshots/
 **/__pycache__/
 04-Testing/golden/run-*/
 .superpowers/
+# Synthetic scenario workspaces (invented values only) are committed.
+!04-Testing/scenarios/*/workspace/01-Resources/
+!04-Testing/scenarios/*/workspace/01-Resources/raw/
+!04-Testing/scenarios/*/workspace/01-Resources/raw/**

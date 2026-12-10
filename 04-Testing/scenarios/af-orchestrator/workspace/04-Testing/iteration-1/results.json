@@ -1,0 +1,33 @@
+{
+  "schema": "af-results/1",
+  "iteration": 1,
+  "verdict": "FAIL",
+  "cases": {
+    "TC-001": "pass",
+    "TC-002": "pass",
+    "TC-003": "pass",
+    "TC-004": "pass",
+    "TC-005": "fail",
+    "TC-006": "pass",
+    "TC-007": "pass",
+    "TC-008": "pass",
+    "TC-009": "pass",
+    "TC-010": "pass",
+    "TC-011": "pass",
+    "TC-012": "pass"
+  },
+  "methods": {
+    "TC-005": {
+      "ArrivalsSearchFlowTest.tc005_moreParcelsThanTheLimitDivertsBeforeTouchingAny": "fail"
+    }
+  },
+  "failures": {
+    "TC-005": [
+      "AssertionError in ArrivalsSearchFlowTest.tc005_moreParcelsThanTheLimitDivertsBeforeTouchingAny"
+    ]
+  },
+  "environment": {
+    "maven": true,
+    "browser": true
+  }
+}

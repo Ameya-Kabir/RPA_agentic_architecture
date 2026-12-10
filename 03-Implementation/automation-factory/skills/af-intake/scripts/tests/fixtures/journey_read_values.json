@@ -1,0 +1,32 @@
+{
+  "browser": "Google Chrome",
+  "URL": "https://portal.example.test/chart/page.asp?mrn=MRN%2044102&name=Jane+Roe",
+  "actions": [
+    {"eventType": "Web Click", "id": "", "className": "fld", "tagName": "LABEL", "cssSelector": "label.fld",
+     "xPath": "//label[text()='User ID']", "absXPath": "/html/body/div[1]/label", "name": "", "iframeIndices": "",
+     "iframeXPath": "", "stepName": "User ID", "value": "", "linkText": "",
+     "allPossibleXPaths": ["//label[text()='User ID']"]},
+    {"eventType": "Web Click", "id": "row_48213", "className": "grid-cell deadbeef42", "tagName": "TD",
+     "cssSelector": ".grid-cell.deadbeef42", "xPath": "//td[contains(text(),'Jane Roe')]",
+     "absXPath": "/html/body/div[2]/table/tbody/tr[2]/td[1]", "name": "", "iframeIndices": "", "iframeXPath": "",
+     "stepName": "Jane Roe", "value": "", "linkText": "",
+     "allPossibleXPaths": ["//td[contains(text(),'Jane Roe')]", "//*[@id='row_48213']",
+       "//td[@id='row_48213']"]},
+    {"eventType": "Web Click", "id": "lnkPatient", "className": "patient-link", "tagName": "A",
+     "cssSelector": "a.patient-link", "xPath": "//a[text()='Rowan Pike 0412']",
+     "absXPath": "/html/body/div[2]/table/tbody/tr[2]/td[2]/a", "name": "", "iframeIndices": "", "iframeXPath": "",
+     "stepName": "Rowan Pike 0412", "value": "",
+     "linkText": "&lt;span class=&quot;nm&quot;&gt;Rowan Pike 0412&lt;/span&gt;",
+     "allPossibleXPaths": ["//a[text()='Rowan Pike 0412']", "//a[@title='Rowan Pike 0412']",
+       "//*[text()='Rowan Pike 0412']"]},
+    {"eventType": "Web Get Value", "id": "patientName", "className": "hdr-name", "tagName": "SPAN",
+     "cssSelector": "#patientName", "xPath": "//span[@id='patientName']", "absXPath": "/html/body/div[3]/span[1]",
+     "name": "", "iframeIndices": "", "iframeXPath": "", "stepName": "Patient Name", "value": "Jane Roe",
+     "linkText": "", "allPossibleXPaths": ["//span[@id='patientName']", "//div[@class='hdr']/span[1]"]},
+    {"eventType": "Web Get Value", "id": "fld_20260117", "className": "dob", "tagName": "INPUT",
+     "cssSelector": "input[name='dob']", "xPath": "//input[@name='dob']", "absXPath": "/html/body/div[3]/input",
+     "name": "dob", "iframeIndices": "", "iframeXPath": "", "stepName": "Birth Date", "value": "01/02/1960",
+     "linkText": "", "allPossibleXPaths": ["//input[@name='dob']", "//input[@value='01/02/1960']",
+       "//*[@id='fld_20260117']"]}
+  ]
+}

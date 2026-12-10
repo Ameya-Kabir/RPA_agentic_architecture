@@ -1,0 +1,28 @@
+{
+  "browser": "Google Chrome",
+  "URL": "https://labportal.example.test/auth/login.aspx?sid=9f3ac27be1d04a6c&hint=dana.oyelaran%40mail.example.test",
+  "actions": [
+    {"eventType": "Web Set Value", "id": "UserName", "className": "form-control", "tagName": "INPUT",
+     "cssSelector": "#UserName", "xPath": "//*[@id=\"UserName\"]", "absXPath": "/html/body/div[2]/form/div[1]/input",
+     "name": "UserName", "iframeIndices": "", "iframeXPath": "", "stepName": "User Name", "value": "labtech-5521",
+     "linkText": "", "allPossibleXPaths": ["//input[@id='UserName']",
+       "//form[@id='signInForm']//input[@name='UserName']", "//input[@name='UserName' and @type='text']"]},
+    {"eventType": "Web Set Value", "id": "Password", "className": "form-control", "tagName": "INPUT",
+     "cssSelector": "#Password", "xPath": "//*[@id=\"Password\"]", "absXPath": "/html/body/div[2]/form/div[2]/input",
+     "name": "Password", "iframeIndices": "", "iframeXPath": "", "stepName": "Password", "value": "Lw!9pass-Q2",
+     "linkText": "", "allPossibleXPaths": ["//input[@id='Password']",
+       "//input[@name='Password' and @type='password']"]},
+    {"eventType": "Web Click", "id": "btnSignIn", "className": "btn btn-primary", "tagName": "BUTTON",
+     "cssSelector": "#btnSignIn", "xPath": "//*[@id=\"btnSignIn\"]", "absXPath": "/html/body/div[2]/form/button",
+     "name": "", "iframeIndices": "", "iframeXPath": "", "stepName": "Sign In", "value": "", "linkText": "",
+     "allPossibleXPaths": ["//button[@id='btnSignIn']", "//button[text()='Sign In']"]},
+    {"eventType": "Web Set Value", "id": "otpCode", "className": "form-control otp", "tagName": "INPUT",
+     "cssSelector": "#otpCode", "xPath": "//*[@id=\"otpCode\"]", "absXPath": "/html/body/div[2]/form/div[1]/input",
+     "name": "otpCode", "iframeIndices": "", "iframeXPath": "", "stepName": "Passcode", "value": "482913",
+     "linkText": "", "allPossibleXPaths": ["//input[@id='otpCode']", "//input[@name='otpCode']"]},
+    {"eventType": "Web Click", "id": "btnVerify", "className": "btn btn-primary", "tagName": "BUTTON",
+     "cssSelector": "#btnVerify", "xPath": "//*[@id=\"btnVerify\"]", "absXPath": "/html/body/div[2]/form/button",
+     "name": "", "iframeIndices": "", "iframeXPath": "", "stepName": "Verify", "value": "", "linkText": "",
+     "allPossibleXPaths": ["//button[@id='btnVerify']", "//button[text()='Verify']"]}
+  ]
+}

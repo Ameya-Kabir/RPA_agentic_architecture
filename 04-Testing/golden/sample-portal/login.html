@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sign In - Sample Referral Portal</title>
+</head>
+<body>
+<h1>Sample Referral Portal</h1>
+<p>Synthetic portal for automation tests. Any non-empty user and password are accepted.</p>
+<form id="loginForm" name="loginForm" action="#" onsubmit="return false;">
+  <label for="Account_ID">User ID</label>
+  <input type="text" id="Account_ID" name="Account_ID" autocomplete="off"><br>
+  <label for="Account_Password">Password</label>
+  <input type="password" id="Account_Password" name="Account_Password" autocomplete="off"><br>
+  <button type="button" id="btnSignIn">Sign In</button>
+  <p id="loginError" style="display:none">Enter a user ID and a password.</p>
+</form>
+<script>
+document.getElementById('btnSignIn').addEventListener('click', function () {
+  var u = document.getElementById('Account_ID').value;
+  var p = document.getElementById('Account_Password').value;
+  if (u.length > 0 && p.length > 0) {
+    window.location.href = 'otp.html';
+  } else {
+    document.getElementById('loginError').style.display = 'block';
+  }
+});
+</script>
+</body>
+</html>

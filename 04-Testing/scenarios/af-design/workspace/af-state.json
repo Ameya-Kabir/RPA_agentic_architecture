@@ -1,0 +1,63 @@
+{
+  "schema": "af-state/1",
+  "project": "Demo_Clinic_Schedule",
+  "input_modes": [
+    "journey",
+    "brd"
+  ],
+  "target": null,
+  "phase": "design",
+  "gates": {
+    "requirements": {
+      "status": "approved",
+      "mode": "human"
+    },
+    "design": {
+      "status": "pending",
+      "mode": "human"
+    }
+  },
+  "iteration": 0,
+  "max_iterations": 3,
+  "kb": {
+    "domain_skills": [],
+    "local": "02-Design/kb"
+  },
+  "history": [
+    {
+      "at": "2026-11-23T09:00:00Z",
+      "phase": "intake",
+      "event": "started"
+    },
+    {
+      "at": "2026-11-23T11:40:00Z",
+      "phase": "intake",
+      "event": "intake done: step document, render and notes written; validate exit 0, leak_check exit 0"
+    },
+    {
+      "at": "2026-11-23T15:10:00Z",
+      "phase": "requirements",
+      "event": "advance to requirements"
+    },
+    {
+      "at": "2026-11-24T16:30:00Z",
+      "phase": "requirements",
+      "event": "requirements done: 16 REQ, 20 TC; validate exit 0, trace_check TR6 only, leak_check exit 0"
+    },
+    {
+      "at": "2026-11-25T17:05:00Z",
+      "phase": "requirements",
+      "event": "owner answered Q-002..Q-006 and approved requirements and all 20 test cases (Jordan Reyes, 2026-11-25)"
+    },
+    {
+      "at": "2026-11-25T17:06:00Z",
+      "phase": "requirements",
+      "event": "approved requirements gate"
+    },
+    {
+      "at": "2026-11-25T17:10:00Z",
+      "phase": "design",
+      "event": "advance to design"
+    }
+  ]
+}

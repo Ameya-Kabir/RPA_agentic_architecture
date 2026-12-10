@@ -1,0 +1,625 @@
+{
+  "schema": "af-stepdoc/1",
+  "meta": {
+    "project": "Demo_Lab_Worklist",
+    "status": "draft",
+    "sources": [
+      {
+        "kind": "journey",
+        "file": "Login.json"
+      },
+      {
+        "kind": "journey",
+        "file": "LoginToWorklist.json"
+      },
+      {
+        "kind": "brd",
+        "file": "BRD_Lab_Worklist_Capture.md"
+      }
+    ]
+  },
+  "process": {
+    "name": "Demo_Lab_Worklist",
+    "purpose": "Capture the patient name and specimen ID of every Lab Portal worklist order awaiting pathologist sign-off into one CSV for the QC team (BRD §1, §2).",
+    "trigger": "schedule",
+    "parameters": [
+      {
+        "name": "portal_url",
+        "type": "string",
+        "required": true,
+        "secret": false,
+        "description": "Lab Portal address (BRD §3); test tenant now, production address given before go-live"
+      },
+      {
+        "name": "qc_service_credentials",
+        "type": "credential",
+        "required": true,
+        "secret": true,
+        "description": "QC service account, user name and password, from the credential vault (BRD §2.2, §3)"
+      },
+      {
+        "name": "authenticator_seed",
+        "type": "credential",
+        "required": true,
+        "secret": true,
+        "description": "Authenticator seed from the credential vault; the one-time passcode is generated from it (BRD §2.2, §3)"
+      },
+      {
+        "name": "passcode",
+        "type": "credential",
+        "required": true,
+        "secret": true,
+        "description": "One-time passcode, generated at run time from authenticator_seed (BRD §2.2); never stored"
+      },
+      {
+        "name": "worklist_row_text",
+        "type": "string",
+        "required": false,
+        "secret": false,
+        "description": "Row selector value of the recorded worklist row locator"
+      },
+      {
+        "name": "qc_output_folder",
+        "type": "string",
+        "required": true,
+        "secret": false,
+        "description": "QC shared folder where the CSV is written (BRD §3)"
+      },
+      {
+        "name": "max_orders_per_run",
+        "type": "integer",
+        "required": true,
+        "secret": false,
+        "description": "Safety limit on orders captured per run (BRD §3); default 200"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "orders_csv",
+        "type": "file",
+        "description": "CSV of captured orders, one row per order: patient name, specimen ID (BRD §2.7, §4)"
+      },
+      {
+        "name": "orders_written",
+        "type": "integer",
+        "description": "Number of orders written in this run (BRD §2.8, §4)"
+      }
+    ]
+  },
+  "locators": {
+    "LOC_user_name": {
+      "description": "User Name (input)",
+      "frames": [],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "UserName"
+        },
+        {
+          "by": "name",
+          "value": "UserName"
+        },
+        {
+          "by": "xpath",
+          "value": "//form[@id='signInForm']//input[@name='UserName']"
+        },
+        {
+          "by": "xpath",
+          "value": "/html/body/div[2]/form/div[1]/input"
+        }
+      ],
+      "source": "journey:Login.json#0"
+    },
+    "LOC_password": {
+      "description": "Password (input)",
+      "frames": [],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "Password"
+        },
+        {
+          "by": "name",
+          "value": "Password"
+        },
+        {
+          "by": "xpath",
+          "value": "//input[@name='Password' and @type='password']"
+        },
+        {
+          "by": "xpath",
+          "value": "/html/body/div[2]/form/div[2]/input"
+        }
+      ],
+      "source": "journey:Login.json#1"
+    },
+    "LOC_sign_in": {
+      "description": "Sign In (button)",
+      "frames": [],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "btnSignIn"
+        },
+        {
+          "by": "xpath",
+          "value": "//*[@id=\"btnSignIn\"]"
+        },
+        {
+          "by": "xpath",
+          "value": "//button[@id='btnSignIn']"
+        },
+        {
+          "by": "xpath",
+          "value": "/html/body/div[2]/form/button"
+        }
+      ],
+      "source": "journey:Login.json#2"
+    },
+    "LOC_passcode": {
+      "description": "Passcode (input)",
+      "frames": [],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "otpCode"
+        },
+        {
+          "by": "name",
+          "value": "otpCode"
+        },
+        {
+          "by": "xpath",
+          "value": "//*[@id=\"otpCode\"]"
+        },
+        {
+          "by": "xpath",
+          "value": "/html/body/div[2]/form/div[1]/input"
+        }
+      ],
+      "source": "journey:Login.json#3"
+    },
+    "LOC_verify": {
+      "description": "Verify (button)",
+      "frames": [],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "btnVerify"
+        },
+        {
+          "by": "xpath",
+          "value": "//*[@id=\"btnVerify\"]"
+        },
+        {
+          "by": "xpath",
+          "value": "//button[@id='btnVerify']"
+        },
+        {
+          "by": "xpath",
+          "value": "/html/body/div[2]/form/button"
+        }
+      ],
+      "source": "journey:Login.json#4"
+    },
+    "LOC_worklist": {
+      "description": "Worklist tab (button)",
+      "frames": [],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "tabWorklist"
+        },
+        {
+          "by": "xpath",
+          "value": "//*[@id=\"tabWorklist\"]"
+        },
+        {
+          "by": "xpath",
+          "value": "//button[@id='tabWorklist']"
+        },
+        {
+          "by": "xpath",
+          "value": "/html/body/nav/button[2]"
+        }
+      ],
+      "source": "journey:LoginToWorklist.json#6"
+    },
+    "LOC_worklist_row": {
+      "description": "Worklist row cell (in frame wlFrame)",
+      "frames": [
+        {
+          "by": "xpath",
+          "value": "//iframe[@id='wlFrame']"
+        }
+      ],
+      "strategies": [
+        {
+          "by": "xpath",
+          "value": "//td[contains(text(),'${worklist_row_text}')]"
+        },
+        {
+          "by": "xpath",
+          "value": "/html/body/div[1]/table/tbody/tr[2]/td[2]"
+        }
+      ],
+      "source": "journey:LoginToWorklist.json#7"
+    },
+    "LOC_hdr_patient_name": {
+      "description": "Patient name in the order header (in frame wlFrame)",
+      "frames": [
+        {
+          "by": "xpath",
+          "value": "//iframe[@id='wlFrame']"
+        }
+      ],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "hdrPatientName"
+        },
+        {
+          "by": "xpath",
+          "value": "//span[@id='hdrPatientName']"
+        },
+        {
+          "by": "css",
+          "value": "#hdrPatientName"
+        },
+        {
+          "by": "xpath",
+          "value": "/html/body/div[2]/div[1]/span[1]"
+        }
+      ],
+      "source": "journey:LoginToWorklist.json#8"
+    },
+    "LOC_hdr_specimen": {
+      "description": "Specimen ID in the order header (in frame wlFrame)",
+      "frames": [
+        {
+          "by": "xpath",
+          "value": "//iframe[@id='wlFrame']"
+        }
+      ],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "hdrSpecimen"
+        },
+        {
+          "by": "xpath",
+          "value": "//span[@id='hdrSpecimen']"
+        },
+        {
+          "by": "css",
+          "value": "#hdrSpecimen"
+        },
+        {
+          "by": "xpath",
+          "value": "/html/body/div[2]/div[1]/span[2]"
+        }
+      ],
+      "source": "journey:LoginToWorklist.json#9"
+    }
+  },
+  "modules": [
+    {
+      "id": "MOD_capture_worklist",
+      "name": "Capture worklist",
+      "role": "orchestration",
+      "description": "Run the daily capture: sign in, open and filter the worklist, capture every order awaiting sign-off page by page, write the CSV and report the count.",
+      "inputs": [
+        "portal_url",
+        "qc_service_credentials",
+        "authenticator_seed",
+        "passcode",
+        "worklist_row_text",
+        "qc_output_folder",
+        "max_orders_per_run"
+      ],
+      "outputs": [
+        "orders_csv",
+        "orders_written"
+      ],
+      "on_error": "abort",
+      "steps": [
+        {
+          "id": "MOD_capture_worklist.S010",
+          "action": "call",
+          "module": "MOD_login",
+          "reqs": []
+        },
+        {
+          "id": "MOD_capture_worklist.S020",
+          "action": "call",
+          "module": "MOD_open_worklist",
+          "reqs": []
+        },
+        {
+          "id": "MOD_capture_worklist.S030",
+          "action": "call",
+          "module": "MOD_walk_worklist",
+          "reqs": []
+        },
+        {
+          "id": "MOD_capture_worklist.S040",
+          "action": "call",
+          "module": "MOD_write_orders_csv",
+          "reqs": []
+        }
+      ]
+    },
+    {
+      "id": "MOD_login",
+      "name": "Sign in",
+      "role": "portal",
+      "description": "Sign in to the Lab Portal with the QC service account and the one-time passcode.",
+      "inputs": [
+        "portal_url",
+        "qc_service_credentials",
+        "passcode"
+      ],
+      "outputs": [],
+      "on_error": "abort",
+      "steps": [
+        {
+          "id": "MOD_login.S010",
+          "action": "navigate",
+          "value": "${portal_url}",
+          "reqs": []
+        },
+        {
+          "id": "MOD_login.S020",
+          "action": "wait",
+          "condition": "visible",
+          "locator": "LOC_user_name",
+          "timeout_s": 30,
+          "description": "ASM-001: sign-in page loads after navigate; 30 s timeout assumed",
+          "reqs": []
+        },
+        {
+          "id": "MOD_login.S030",
+          "action": "set_value",
+          "locator": "LOC_user_name",
+          "value": "${qc_service_credentials.username}",
+          "reqs": []
+        },
+        {
+          "id": "MOD_login.S040",
+          "action": "set_value",
+          "locator": "LOC_password",
+          "value": "${qc_service_credentials.password}",
+          "reqs": []
+        },
+        {
+          "id": "MOD_login.S050",
+          "action": "click",
+          "locator": "LOC_sign_in",
+          "reqs": []
+        },
+        {
+          "id": "MOD_login.S060",
+          "action": "wait",
+          "condition": "visible",
+          "locator": "LOC_passcode",
+          "timeout_s": 30,
+          "description": "ASM-002: passcode page loads after Sign In; 30 s timeout assumed",
+          "reqs": []
+        },
+        {
+          "id": "MOD_login.S070",
+          "action": "set_value",
+          "locator": "LOC_passcode",
+          "value": "${passcode}",
+          "reqs": []
+        },
+        {
+          "id": "MOD_login.S080",
+          "action": "click",
+          "locator": "LOC_verify",
+          "reqs": []
+        },
+        {
+          "id": "MOD_login.S090",
+          "action": "wait",
+          "condition": "visible",
+          "locator": "LOC_worklist",
+          "timeout_s": 30,
+          "description": "ASM-003: portal home with the Worklist tab loads after Verify; 30 s timeout assumed",
+          "reqs": []
+        }
+      ]
+    },
+    {
+      "id": "MOD_open_worklist",
+      "name": "Open and filter the worklist",
+      "role": "portal",
+      "description": "Open the Worklist tab and filter it to orders with status Awaiting sign-off.",
+      "inputs": [],
+      "outputs": [],
+      "on_error": "abort",
+      "steps": [
+        {
+          "id": "MOD_open_worklist.S010",
+          "action": "click",
+          "locator": "LOC_worklist",
+          "reqs": []
+        },
+        {
+          "id": "MOD_open_worklist.S020",
+          "action": "wait",
+          "condition": "visible",
+          "locator": "LOC_worklist_row",
+          "timeout_s": 30,
+          "description": "ASM-004: worklist grid (frame wlFrame) loads after the Worklist tab click; 30 s timeout assumed",
+          "reqs": []
+        },
+        {
+          "id": "MOD_open_worklist.S030",
+          "action": "custom",
+          "description": "BRD §2.4: filter the worklist to status 'Awaiting sign-off' with the Status filter at the top of the grid; not recorded, UI unknown (Q-001)",
+          "reqs": []
+        },
+        {
+          "id": "MOD_open_worklist.S040",
+          "action": "wait",
+          "condition": "visible",
+          "locator": "LOC_worklist_row",
+          "timeout_s": 30,
+          "description": "ASM-005: filtered worklist grid reloads after the Status filter; 30 s timeout assumed",
+          "reqs": []
+        }
+      ]
+    },
+    {
+      "id": "MOD_walk_worklist",
+      "name": "Walk the worklist pages",
+      "role": "portal",
+      "description": "Capture every order on the current worklist page, then move to the next page until there are no more pages.",
+      "inputs": [
+        "max_orders_per_run"
+      ],
+      "outputs": [],
+      "on_error": "abort",
+      "steps": [
+        {
+          "id": "MOD_walk_worklist.S010",
+          "action": "loop",
+          "over": "rows:LOC_worklist_row",
+          "body": "MOD_capture_order",
+          "max": "${max_orders_per_run}",
+          "description": "BRD §2.5: for each order in the list (25 per page, BRD §2.6); at most max_orders_per_run per run (BRD §3)",
+          "reqs": []
+        },
+        {
+          "id": "MOD_walk_worklist.S020",
+          "action": "custom",
+          "description": "BRD §2.6: at the end of a page, move to the next page and repeat S010 until there are no more pages; not recorded, UI unknown (Q-002)",
+          "reqs": []
+        },
+        {
+          "id": "MOD_walk_worklist.S030",
+          "action": "wait",
+          "condition": "visible",
+          "locator": "LOC_worklist_row",
+          "timeout_s": 30,
+          "description": "ASM-008: next worklist page loads after paging; 30 s timeout assumed",
+          "reqs": []
+        }
+      ]
+    },
+    {
+      "id": "MOD_capture_order",
+      "name": "Capture one order",
+      "role": "portal",
+      "description": "Open one worklist order, read the patient name and specimen ID from its header, and go back to the list.",
+      "inputs": [
+        "worklist_row_text"
+      ],
+      "outputs": [
+        "patient_name",
+        "specimen_id"
+      ],
+      "on_error": "abort",
+      "steps": [
+        {
+          "id": "MOD_capture_order.S010",
+          "action": "click",
+          "locator": "LOC_worklist_row",
+          "reqs": []
+        },
+        {
+          "id": "MOD_capture_order.S020",
+          "action": "wait",
+          "condition": "visible",
+          "locator": "LOC_hdr_patient_name",
+          "timeout_s": 30,
+          "description": "ASM-006: order header loads after the row click; 30 s timeout assumed",
+          "reqs": []
+        },
+        {
+          "id": "MOD_capture_order.S030",
+          "action": "get_value",
+          "locator": "LOC_hdr_patient_name",
+          "output": "patient_name",
+          "reqs": []
+        },
+        {
+          "id": "MOD_capture_order.S040",
+          "action": "get_value",
+          "locator": "LOC_hdr_specimen",
+          "output": "specimen_id",
+          "reqs": []
+        },
+        {
+          "id": "MOD_capture_order.S050",
+          "action": "custom",
+          "description": "BRD §2.5: go back to the worklist after the order; not recorded, UI unknown (Q-003)",
+          "reqs": []
+        },
+        {
+          "id": "MOD_capture_order.S060",
+          "action": "wait",
+          "condition": "visible",
+          "locator": "LOC_worklist_row",
+          "timeout_s": 30,
+          "description": "ASM-007: worklist grid shows again after going back; 30 s timeout assumed",
+          "reqs": []
+        }
+      ]
+    },
+    {
+      "id": "MOD_write_orders_csv",
+      "name": "Write the orders CSV",
+      "role": "file",
+      "description": "Write all captured orders to one CSV in the QC output folder and report how many were written.",
+      "inputs": [
+        "qc_output_folder"
+      ],
+      "outputs": [
+        "orders_csv",
+        "orders_written"
+      ],
+      "on_error": "abort",
+      "steps": [
+        {
+          "id": "MOD_write_orders_csv.S010",
+          "action": "file_op",
+          "description": "BRD §2.7: write all captured orders to one CSV (columns: patient name, specimen ID) in qc_output_folder, named with the run date",
+          "reqs": []
+        },
+        {
+          "id": "MOD_write_orders_csv.S020",
+          "action": "custom",
+          "description": "BRD §2.8: report orders_written, the number of orders written in this run",
+          "reqs": []
+        }
+      ]
+    }
+  ],
+  "flow": [
+    "MOD_capture_worklist"
+  ],
+  "open_questions": [
+    {
+      "id": "Q-001",
+      "text": "BRD §2.4 needs the Status filter set to 'Awaiting sign-off'; it was not recorded. Which control does it (or can you record it)?",
+      "blocking": true
+    },
+    {
+      "id": "Q-002",
+      "text": "BRD §2.6 needs the move to the next worklist page; it was not recorded. Which control does it (or can you record it)?",
+      "blocking": true
+    },
+    {
+      "id": "Q-003",
+      "text": "BRD §2.5 needs the return from an order to the worklist; it was not recorded. Which control does it (or can you record it)?",
+      "blocking": true
+    },
+    {
+      "id": "Q-004",
+      "text": "BRD §5: when sign-in or the passcode fails, how is the QC team told (\"to be agreed\")?",
+      "blocking": false
+    }
+  ]
+}

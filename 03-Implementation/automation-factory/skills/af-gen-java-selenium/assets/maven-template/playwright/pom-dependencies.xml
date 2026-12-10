@@ -1,0 +1,5 @@
+    <dependency>
+      <groupId>com.microsoft.playwright</groupId>
+      <artifactId>playwright</artifactId>
+      <version>__V_PLAYWRIGHT__</version>
+    </dependency>

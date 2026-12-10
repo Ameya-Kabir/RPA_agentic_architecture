@@ -1,0 +1,33 @@
+{
+  "browser": "Google Chrome",
+  "URL": "https://portal.demo-clinic.test/login.asp",
+  "actions": [
+    {"eventType": "Web Set Value", "id": "Account_ID", "className": "form-input", "tagName": "INPUT",
+     "cssSelector": "#Account_ID", "xPath": "//input[@id='Account_ID']", "absXPath": "/html/body/div[1]/form/input[1]",
+     "name": "Account_ID", "iframeIndices": "", "iframeXPath": "", "stepName": "User ID", "value": "u-demo-4471",
+     "linkText": "",
+     "allPossibleXPaths": ["//input[@id='Account_ID']", "//form[@name='loginForm']//input[@name='Account_ID']"]},
+    {"eventType": "Web Set Value", "id": "Password", "className": "form-input", "tagName": "INPUT",
+     "cssSelector": "#Password", "xPath": "//input[@id='Password']", "absXPath": "/html/body/div[1]/form/input[2]",
+     "name": "Password", "iframeIndices": "", "iframeXPath": "", "stepName": "Password", "value": "",
+     "linkText": "",
+     "allPossibleXPaths": ["//input[@id='Password']", "//form[@name='loginForm']//input[@name='Password']"]},
+    {"eventType": "Web Click", "id": "btnLogIn", "className": "btn btn-primary", "tagName": "BUTTON",
+     "cssSelector": "#btnLogIn", "xPath": "//button[text()='Log In']", "absXPath": "/html/body/div[1]/form/button",
+     "name": "", "iframeIndices": "", "iframeXPath": "", "stepName": "Log In", "value": "",
+     "linkText": "",
+     "allPossibleXPaths": ["//button[@id='btnLogIn']", "//button[text()='Log In']"]},
+    {"eventType": "Web Click", "id": "ibrow_88213", "className": "patient-name", "tagName": "TD",
+     "cssSelector": "#ibrow_88213", "xPath": "//td[text()='Rowan Pike']",
+     "absXPath": "/html/body/table/tbody/tr[1]/td[2]",
+     "name": "", "iframeIndices": "0", "iframeXPath": "", "stepName": "Rowan Pike", "value": "",
+     "linkText": "",
+     "allPossibleXPaths": ["//td[@id='ibrow_88213']", "//table[@id='ib_table']//td[text()='Rowan Pike']"]},
+    {"eventType": "Web Get Value", "id": "ibrow_88213", "className": "patient-name", "tagName": "TD",
+     "cssSelector": "#ibrow_88213", "xPath": "//td[@id='ibrow_88213']",
+     "absXPath": "/html/body/table/tbody/tr[1]/td[2]",
+     "name": "", "iframeIndices": "0", "iframeXPath": "", "stepName": "Rowan Pike", "value": "Rowan Pike",
+     "linkText": "",
+     "allPossibleXPaths": ["//td[@id='ibrow_88213']"]}
+  ]
+}

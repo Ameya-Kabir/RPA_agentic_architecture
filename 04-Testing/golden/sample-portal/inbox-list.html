@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>In-Basket list</title>
+<style>
+  table { border-collapse: collapse; }
+  th, td { border: 1px solid #888; padding: 4px 8px; }
+</style>
+</head>
+<body>
+<p>
+  <label for="statusFilter">Status</label>
+  <select id="statusFilter" name="statusFilter">
+    <option value="all">Everything</option>
+    <option value="new">Only new</option>
+    <option value="reviewed">Only reviewed</option>
+  </select>
+  <label for="sortOrder">Sort</label>
+  <select id="sortOrder" name="sortOrder">
+    <option value="received">Date received</option>
+    <option value="name">Patient name</option>
+  </select>
+  <button type="button" id="btnApply">Apply</button>
+</p>
+<p id="noItems" style="display:none">No items in the in-basket.</p>
+<table id="inboxTable">
+  <thead>
+    <tr><th>Item</th><th>Received</th><th>Status</th></tr>
+  </thead>
+  <tbody id="inboxBody"></tbody>
+</table>
+<script>
+// Invented items. Add ?scenario=empty to the page address to see the empty in-basket.
+var ITEMS = [
+  {id: 1, name: 'Test Patient Alpha',   received: '2026-01-05', status: 'new'},
+  {id: 2, name: 'Test Patient Bravo',   received: '2026-01-06', status: 'reviewed'},
+  {id: 3, name: 'Test Patient Charlie', received: '2026-01-07', status: 'new'}
+];
+if (window.location.search.indexOf('scenario=empty') >= 0) {
+  window.location.replace('empty.html');
+}
+function render() {
+  var f = document.getElementById('statusFilter').value;
+  var s = document.getElementById('sortOrder').value;
+  var rows = ITEMS.filter(function (it) { return f === 'all' || it.status === f; });
+  rows.sort(function (a, b) {
+    return s === 'name' ? a.name.localeCompare(b.name) : a.received.localeCompare(b.received);
+  });
+  var body = document.getElementById('inboxBody');
+  body.innerHTML = '';
+  rows.forEach(function (it) {
+    var tr = document.createElement('tr');
+    tr.className = 'inbox-row';
+    var td1 = document.createElement('td');
+    var a = document.createElement('a');
+    a.className = 'item-link';
+    a.href = 'detail.html?id=' + it.id;
+    a.textContent = it.name;
+    td1.appendChild(a);
+    var td2 = document.createElement('td');
+    td2.textContent = it.received;
+    var td3 = document.createElement('td');
+    td3.textContent = it.status;
+    tr.appendChild(td1); tr.appendChild(td2); tr.appendChild(td3);
+    body.appendChild(tr);
+  });
+  document.getElementById('noItems').style.display = rows.length ? 'none' : 'block';
+}
+document.getElementById('btnApply').addEventListener('click', render);
+document.getElementById('statusFilter').addEventListener('change', render);
+document.getElementById('sortOrder').addEventListener('change', render);
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Tidewell depot console</title></head>
+<body>
+<iframe name="twNav" id="twNav" srcdoc="&lt;!DOCTYPE html&gt;
+&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;title&gt;Navigation&lt;/title&gt;&lt;/head&gt;
+&lt;body&gt;
+&lt;h4&gt;Menu&lt;/h4&gt;
+&lt;button id=&quot;navArrivals&quot; type=&quot;button&quot;&gt;Arrivals&lt;/button&gt;
+&lt;/body&gt;&lt;/html&gt;"></iframe>
+<iframe name="twWork" id="twWork" style="width:900px;height:600px" srcdoc="&lt;!DOCTYPE html&gt;
+&lt;html&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;title&gt;Arrivals&lt;/title&gt;&lt;/head&gt;
+&lt;body&gt;
+&lt;h2&gt;Arrivals&lt;/h2&gt;
+&lt;table id=&quot;arrivalsGrid&quot;&gt;
+&lt;thead&gt;&lt;tr&gt;&lt;th&gt;Parcel&lt;/th&gt;&lt;th&gt;Grower&lt;/th&gt;&lt;th&gt;Lot&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;&lt;td class=&quot;parcel-ref&quot;&gt;sample_parcel_ref&lt;/td&gt;&lt;td&gt;sample_grower&lt;/td&gt;&lt;td&gt;&lt;a data-parcel=&quot;sample_parcel_ref&quot; href=&quot;javascript:void(0)&quot;&gt;open&lt;/a&gt;&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td class=&quot;parcel-ref&quot;&gt;sample_parcel_ref_2&lt;/td&gt;&lt;td&gt;sample_grower&lt;/td&gt;&lt;td&gt;&lt;a data-parcel=&quot;sample_parcel_ref_2&quot; href=&quot;javascript:void(0)&quot;&gt;open&lt;/a&gt;&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td class=&quot;parcel-ref&quot;&gt;sample_parcel_ref_3&lt;/td&gt;&lt;td&gt;sample_grower&lt;/td&gt;&lt;td&gt;&lt;a data-parcel=&quot;sample_parcel_ref_3&quot; href=&quot;javascript:void(0)&quot;&gt;open&lt;/a&gt;&lt;/td&gt;&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;iframe name=&quot;twDetail&quot; id=&quot;twDetail&quot; srcdoc=&quot;&amp;lt;!DOCTYPE html&amp;gt;
+&amp;lt;html&amp;gt;&amp;lt;head&amp;gt;&amp;lt;meta charset=&amp;quot;utf-8&amp;quot;&amp;gt;&amp;lt;title&amp;gt;Parcel&amp;lt;/title&amp;gt;&amp;lt;/head&amp;gt;
+&amp;lt;body&amp;gt;
+&amp;lt;h3&amp;gt;Parcel detail&amp;lt;/h3&amp;gt;
+&amp;lt;div class=&amp;quot;detail&amp;quot;&amp;gt;
+&amp;lt;span id=&amp;quot;germGrade&amp;quot;&amp;gt;sample_grade_b&amp;lt;/span&amp;gt;
+&amp;lt;span id=&amp;quot;parcelState&amp;quot;&amp;gt;Open&amp;lt;/span&amp;gt;
+&amp;lt;button id=&amp;quot;markReceived&amp;quot; type=&amp;quot;button&amp;quot; onclick=&amp;quot;markIt()&amp;quot;&amp;gt;Mark received&amp;lt;/button&amp;gt;
+&amp;lt;button id=&amp;quot;backToArrivals&amp;quot; type=&amp;quot;button&amp;quot;&amp;gt;Back to arrivals&amp;lt;/button&amp;gt;
+&amp;lt;/div&amp;gt;
+&amp;lt;script&amp;gt;function markIt(){setTimeout(function(){document.getElementById(&amp;quot;parcelState&amp;quot;).textContent=&amp;quot;Received&amp;quot;;},300);}&amp;lt;/script&amp;gt;
+&amp;lt;/body&amp;gt;&amp;lt;/html&amp;gt;&quot;&gt;&lt;/iframe&gt;
+&lt;/body&gt;&lt;/html&gt;"></iframe>
+</body></html>

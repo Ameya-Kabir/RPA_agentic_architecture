@@ -1,0 +1,9 @@
+{
+  "schema": "af-stepdoc/1",
+  "modules": [
+    {"id": "MOD_login", "steps": [
+      {"id": "MOD_login.S010", "action": "navigate", "value": "${portal_url}", "reqs": ["REQ-001"]}]},
+    {"id": "MOD_inbox", "steps": [
+      {"id": "MOD_inbox.S010", "action": "extract_table", "reqs": ["REQ-002"]}]}
+  ]
+}

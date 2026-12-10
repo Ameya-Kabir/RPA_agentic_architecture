@@ -1,0 +1,3 @@
+IT ticket FG-2210 (Foxglove portal team)
+The Process Studio bots for the Foxglove records portal were exported to bots/. The export is sealed.
+Process Studio is not installed on this PC.

@@ -1,0 +1,33 @@
+{
+  "schema": "af-state/1",
+  "project": "Demo_Lab_Worklist",
+  "input_modes": [
+    "journey",
+    "brd"
+  ],
+  "target": null,
+  "phase": "intake",
+  "gates": {
+    "requirements": {
+      "status": "pending",
+      "mode": "human"
+    },
+    "design": {
+      "status": "pending",
+      "mode": "human"
+    }
+  },
+  "iteration": 0,
+  "max_iterations": 3,
+  "kb": {
+    "domain_skills": [],
+    "local": "02-Design/kb"
+  },
+  "history": [
+    {
+      "at": "2026-11-25T09:00:00Z",
+      "phase": "intake",
+      "event": "started"
+    }
+  ]
+}

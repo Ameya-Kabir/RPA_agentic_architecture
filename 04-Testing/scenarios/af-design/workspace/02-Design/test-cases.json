@@ -1,0 +1,453 @@
+{
+  "schema": "af-testcases/1",
+  "cases": [
+    {
+      "id": "TC-001",
+      "title": "Normal day writes one CSV row per appointment and reports the count",
+      "reqs": [
+        "REQ-001",
+        "REQ-003",
+        "REQ-004",
+        "REQ-005",
+        "REQ-006",
+        "REQ-007"
+      ],
+      "kind": "happy",
+      "priority": "P1",
+      "origin": "requirements",
+      "inputs": {
+        "portal_url": "http://localhost/fixture/clinicdesk/login.html",
+        "clinic_code": "TST-01",
+        "appointment_date": "05/01/2027",
+        "reminders_folder": "out/reminders",
+        "max_appointments_per_run": 150
+      },
+      "page_states": {
+        "LOC_menu_schedule": "present",
+        "LOC_appointment_row": "rows:3"
+      },
+      "expected": "CSV reminders_TST-01_2027-01-05.csv with 3 rows; appointments_written = 3; result Complete",
+      "status": "approved"
+    },
+    {
+      "id": "TC-002",
+      "title": "Sign-in with valid credentials reaches the ClinicDesk menu",
+      "reqs": [
+        "REQ-002"
+      ],
+      "kind": "happy",
+      "priority": "P1",
+      "origin": "requirements",
+      "inputs": {
+        "portal_url": "http://localhost/fixture/clinicdesk/login.html"
+      },
+      "page_states": {
+        "LOC_menu_schedule": "present"
+      },
+      "expected": "Flow leaves MOD_login with the Schedule menu visible",
+      "status": "approved"
+    },
+    {
+      "id": "TC-003",
+      "title": "Rejected sign-in stops the run and emails the lead",
+      "reqs": [
+        "REQ-009",
+        "REQ-016"
+      ],
+      "kind": "negative",
+      "priority": "P1",
+      "origin": "requirements",
+      "inputs": {
+        "portal_url": "http://localhost/fixture/clinicdesk/login.html",
+        "front_desk_lead_mail": "lead@clinic.example.test"
+      },
+      "page_states": {
+        "LOC_menu_schedule": "absent"
+      },
+      "expected": "No CSV; one failure mail to the lead without patient data; result Failure",
+      "status": "approved"
+    },
+    {
+      "id": "TC-004",
+      "title": "Sign-in page does not load",
+      "reqs": [
+        "REQ-002",
+        "REQ-009"
+      ],
+      "kind": "negative",
+      "priority": "P1",
+      "origin": "requirements",
+      "inputs": {
+        "portal_url": "http://localhost/fixture/clinicdesk/login.html"
+      },
+      "page_states": {
+        "LOC_user_id": "error:timeout"
+      },
+      "expected": "Wait on the User ID field times out after 30 s; failure mail sent; result Failure",
+      "status": "approved"
+    },
+    {
+      "id": "TC-005",
+      "title": "Search picks the clinic and types the date as dd/mm/yyyy",
+      "reqs": [
+        "REQ-004",
+        "REQ-014"
+      ],
+      "kind": "happy",
+      "priority": "P1",
+      "origin": "requirements",
+      "inputs": {
+        "portal_url": "http://localhost/fixture/clinicdesk/login.html",
+        "clinic_code": "TST-01",
+        "appointment_date": "05/01/2027",
+        "reminders_folder": "out/reminders",
+        "max_appointments_per_run": 150
+      },
+      "page_states": {
+        "LOC_appointment_row": "rows:2"
+      },
+      "expected": "Clinic TST-01 selected; Date field holds 05/01/2027; Search pressed",
+      "status": "approved"
+    },
+    {
+      "id": "TC-006",
+      "title": "No appointments tomorrow writes no file and reports 0",
+      "reqs": [
+        "REQ-008"
+      ],
+      "kind": "corner",
+      "priority": "P1",
+      "origin": "requirements",
+      "inputs": {
+        "portal_url": "http://localhost/fixture/clinicdesk/login.html",
+        "clinic_code": "TST-01",
+        "appointment_date": "05/01/2027",
+        "reminders_folder": "out/reminders",
+        "max_appointments_per_run": 150
+      },
+      "page_states": {
+        "LOC_appointment_row": "rows:0"
+      },
+      "expected": "No CSV written; appointments_written = 0; result Diverted",
+      "status": "approved"
+    },
+    {
+      "id": "TC-007",
+      "title": "Schedule search form does not load after the menu click",
+      "reqs": [
+        "REQ-003"
+      ],
+      "kind": "negative",
+      "priority": "P2",
+      "origin": "requirements",
+      "inputs": {
+        "portal_url": "http://localhost/fixture/clinicdesk/login.html",
+        "clinic_code": "TST-01",
+        "appointment_date": "05/01/2027",
+        "reminders_folder": "out/reminders",
+        "max_appointments_per_run": 150
+      },
+      "page_states": {
+        "LOC_clinic_list": "error:timeout"
+      },
+      "expected": "Wait on the Clinic list times out; failure mail sent; result Failure",
+      "status": "approved"
+    },
+    {
+      "id": "TC-008",
+      "title": "Friday run reads Monday's schedule",
+      "reqs": [
+        "REQ-011"
+      ],
+      "kind": "corner",
+      "priority": "P1",
+      "origin": "requirements",
+      "inputs": {
+        "portal_url": "http://localhost/fixture/clinicdesk/login.html",
+        "clinic_code": "TST-01",
+        "appointment_date": "11/01/2027",
+        "reminders_folder": "out/reminders",
+        "max_appointments_per_run": 150,
+        "run_date": "2027-01-08"
+      },
+      "page_states": {
+        "LOC_appointment_row": "rows:2"
+      },
+      "expected": "Run on Friday 08/01/2027 types 11/01/2027 in the Date field",
+      "status": "approved"
+    },
+    {
+      "id": "TC-009",
+      "title": "Exactly one appointment",
+      "reqs": [
+        "REQ-005",
+        "REQ-012"
+      ],
+      "kind": "corner",
+      "priority": "P2",
+      "origin": "requirements",
+      "inputs": {
+        "portal_url": "http://localhost/fixture/clinicdesk/login.html",
+        "clinic_code": "TST-01",
+        "appointment_date": "05/01/2027",
+        "reminders_folder": "out/reminders",
+        "max_appointments_per_run": 150
+      },
+      "page_states": {
+        "LOC_appointment_row": "rows:1"
+      },
+      "expected": "CSV with 1 row; loop ends after the only row; appointments_written = 1",
+      "status": "approved"
+    },
+    {
+      "id": "TC-010",
+      "title": "More appointments than the limit",
+      "reqs": [
+        "REQ-013"
+      ],
+      "kind": "corner",
+      "priority": "P2",
+      "origin": "requirements",
+      "inputs": {
+        "portal_url": "http://localhost/fixture/clinicdesk/login.html",
+        "clinic_code": "TST-01",
+        "appointment_date": "05/01/2027",
+        "reminders_folder": "out/reminders",
+        "max_appointments_per_run": 150
+      },
+      "page_states": {
+        "LOC_appointment_row": "rows:151"
+      },
+      "expected": "Loop stops at 150; no CSV; failure mail names the limit; result Failure",
+      "status": "approved"
+    },
+    {
+      "id": "TC-011",
+      "title": "Appointment detail does not load after the row click",
+      "reqs": [
+        "REQ-005",
+        "REQ-016"
+      ],
+      "kind": "negative",
+      "priority": "P2",
+      "origin": "requirements",
+      "inputs": {
+        "portal_url": "http://localhost/fixture/clinicdesk/login.html",
+        "clinic_code": "TST-01",
+        "appointment_date": "05/01/2027",
+        "reminders_folder": "out/reminders",
+        "max_appointments_per_run": 150
+      },
+      "page_states": {
+        "LOC_appointment_row": "rows:3",
+        "LOC_patient_name": "error:timeout"
+      },
+      "expected": "Wait on the patient name times out; no partial CSV; failure mail sent; result Failure",
+      "status": "approved"
+    },
+    {
+      "id": "TC-012",
+      "title": "Grid row goes stale after Back to list",
+      "reqs": [
+        "REQ-005",
+        "REQ-012"
+      ],
+      "kind": "negative",
+      "priority": "P2",
+      "origin": "requirements",
+      "inputs": {
+        "portal_url": "http://localhost/fixture/clinicdesk/login.html",
+        "clinic_code": "TST-01",
+        "appointment_date": "05/01/2027",
+        "reminders_folder": "out/reminders",
+        "max_appointments_per_run": 150
+      },
+      "page_states": {
+        "LOC_appointment_row": "error:stale"
+      },
+      "expected": "The row is found again by a bounded retry and the run completes with 3 rows",
+      "status": "approved"
+    },
+    {
+      "id": "TC-013",
+      "title": "Patient name with an apostrophe, a comma and a hyphen",
+      "reqs": [
+        "REQ-005",
+        "REQ-006",
+        "REQ-015"
+      ],
+      "kind": "corner",
+      "priority": "P2",
+      "origin": "requirements",
+      "inputs": {
+        "portal_url": "http://localhost/fixture/clinicdesk/login.html",
+        "clinic_code": "TST-01",
+        "appointment_date": "05/01/2027",
+        "reminders_folder": "out/reminders",
+        "max_appointments_per_run": 150
+      },
+      "page_states": {
+        "LOC_appointment_row": "rows:1",
+        "LOC_patient_name": "value:O'Rourke-Vale, Ines"
+      },
+      "expected": "The CSV field is quoted and the name is written unchanged",
+      "status": "approved"
+    },
+    {
+      "id": "TC-014",
+      "title": "Re-run on the same day replaces the file",
+      "reqs": [
+        "REQ-015"
+      ],
+      "kind": "corner",
+      "priority": "P3",
+      "origin": "requirements",
+      "inputs": {
+        "portal_url": "http://localhost/fixture/clinicdesk/login.html",
+        "clinic_code": "TST-01",
+        "appointment_date": "05/01/2027",
+        "reminders_folder": "out/reminders",
+        "max_appointments_per_run": 150
+      },
+      "page_states": {
+        "LOC_appointment_row": "rows:2"
+      },
+      "expected": "One file for the clinic and date; it holds only the second run's rows",
+      "status": "approved"
+    },
+    {
+      "id": "TC-015",
+      "title": "Count is reported at the end",
+      "reqs": [
+        "REQ-007"
+      ],
+      "kind": "happy",
+      "priority": "P2",
+      "origin": "requirements",
+      "inputs": {
+        "portal_url": "http://localhost/fixture/clinicdesk/login.html",
+        "clinic_code": "TST-01",
+        "appointment_date": "05/01/2027",
+        "reminders_folder": "out/reminders",
+        "max_appointments_per_run": 150
+      },
+      "page_states": {
+        "LOC_appointment_row": "rows:4"
+      },
+      "expected": "appointments_written equals the CSV row count",
+      "status": "approved"
+    },
+    {
+      "id": "TC-016",
+      "title": "Session expires while reading the grid",
+      "reqs": [
+        "REQ-005",
+        "REQ-016"
+      ],
+      "kind": "corner",
+      "priority": "P2",
+      "origin": "requirements",
+      "inputs": {
+        "portal_url": "http://localhost/fixture/clinicdesk/login.html",
+        "clinic_code": "TST-01",
+        "appointment_date": "05/01/2027",
+        "reminders_folder": "out/reminders",
+        "max_appointments_per_run": 150
+      },
+      "page_states": {
+        "LOC_appointment_row": "rows:3",
+        "LOC_contact_phone": "error:session_expired"
+      },
+      "expected": "No partial CSV; failure mail sent; result Failure",
+      "status": "approved"
+    },
+    {
+      "id": "TC-017",
+      "title": "Failure mail and logs hold no patient data",
+      "reqs": [
+        "REQ-010"
+      ],
+      "kind": "corner",
+      "priority": "P1",
+      "origin": "requirements",
+      "inputs": {
+        "portal_url": "http://localhost/fixture/clinicdesk/login.html",
+        "clinic_code": "TST-01",
+        "appointment_date": "05/01/2027",
+        "reminders_folder": "out/reminders",
+        "max_appointments_per_run": 150
+      },
+      "page_states": {
+        "LOC_appointment_row": "rows:2",
+        "LOC_clinician": "error:timeout"
+      },
+      "expected": "The failure mail and the run log name no patient, phone or clinician",
+      "status": "approved"
+    },
+    {
+      "id": "TC-018",
+      "title": "Reminders folder cannot be written",
+      "reqs": [
+        "REQ-006",
+        "REQ-016"
+      ],
+      "kind": "negative",
+      "priority": "P2",
+      "origin": "requirements",
+      "inputs": {
+        "portal_url": "http://localhost/fixture/clinicdesk/login.html",
+        "clinic_code": "TST-01",
+        "appointment_date": "05/01/2027",
+        "reminders_folder": "out/missing-folder",
+        "max_appointments_per_run": 150
+      },
+      "page_states": {
+        "LOC_appointment_row": "rows:2"
+      },
+      "expected": "No CSV; failure mail sent; result Failure",
+      "status": "approved"
+    },
+    {
+      "id": "TC-019",
+      "title": "Password with special characters is typed exactly",
+      "reqs": [
+        "REQ-002"
+      ],
+      "kind": "corner",
+      "priority": "P3",
+      "origin": "requirements",
+      "inputs": {
+        "portal_url": "http://localhost/fixture/clinicdesk/login.html",
+        "front_desk_credentials": "fixture:special-characters"
+      },
+      "page_states": {
+        "LOC_menu_schedule": "present"
+      },
+      "expected": "The password field receives the fixture password (quote, hash, dollar sign) unchanged",
+      "status": "approved"
+    },
+    {
+      "id": "TC-020",
+      "title": "Search button not clickable at first",
+      "reqs": [
+        "REQ-004"
+      ],
+      "kind": "negative",
+      "priority": "P3",
+      "origin": "requirements",
+      "inputs": {
+        "portal_url": "http://localhost/fixture/clinicdesk/login.html",
+        "clinic_code": "TST-01",
+        "appointment_date": "05/01/2027",
+        "reminders_folder": "out/reminders",
+        "max_appointments_per_run": 150
+      },
+      "page_states": {
+        "LOC_search": "error:not_clickable",
+        "LOC_appointment_row": "rows:2"
+      },
+      "expected": "A bounded retry clicks Search; the run completes",
+      "status": "approved"
+    }
+  ]
+}

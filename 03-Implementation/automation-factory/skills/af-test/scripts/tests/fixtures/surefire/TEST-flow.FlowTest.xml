@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="flow.FlowTest" tests="5" errors="0" skipped="1" failures="1">
+  <testcase name="tc000_selfTest" classname="flow.FlowTest" time="0.01"><failure type="java.lang.AssertionError" message="template"/></testcase>
+  <testcase name="tc001_loginReachesInbox" classname="flow.FlowTest" time="0.01"/>
+  <testcase name="tc002_wrongPasswordShowsError" classname="flow.FlowTest" time="0.01"/>
+  <testcase name="tc003_emptyInbox" classname="flow.FlowTest" time="0.01"><skipped/></testcase>
+  <testcase name="helperNotATc" classname="flow.FlowTest" time="0.01"/>
+</testsuite>

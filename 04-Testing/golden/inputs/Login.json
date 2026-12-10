@@ -1,0 +1,60 @@
+{
+  "browser": "Google Chrome",
+  "URL": "http://localhost:8765/login.html",
+  "actions": [
+    {
+      "eventType": "Web Set Value",
+      "id": "Account_ID",
+      "className": "",
+      "tagName": "INPUT",
+      "cssSelector": "#Account_ID",
+      "xPath": "//input[@id='Account_ID']",
+      "absXPath": "/html/body/form/input[1]",
+      "name": "Account_ID",
+      "iframeIndices": "",
+      "iframeXPath": "",
+      "stepName": "User ID",
+      "value": "golden-user-01",
+      "linkText": "",
+      "allPossibleXPaths": [
+        "//input[@id='Account_ID']"
+      ]
+    },
+    {
+      "eventType": "Web Set Value",
+      "id": "Account_Password",
+      "className": "",
+      "tagName": "INPUT",
+      "cssSelector": "#Account_Password",
+      "xPath": "//input[@id='Account_Password']",
+      "absXPath": "/html/body/form/input[2]",
+      "name": "Account_Password",
+      "iframeIndices": "",
+      "iframeXPath": "",
+      "stepName": "Password",
+      "value": "Golden-Pass-4471x",
+      "linkText": "",
+      "allPossibleXPaths": [
+        "//input[@id='Account_Password']"
+      ]
+    },
+    {
+      "eventType": "Web Click",
+      "id": "btnSignIn",
+      "className": "",
+      "tagName": "BUTTON",
+      "cssSelector": "#btnSignIn",
+      "xPath": "//button[@id='btnSignIn']",
+      "absXPath": "/html/body/form/button",
+      "name": "",
+      "iframeIndices": "",
+      "iframeXPath": "",
+      "stepName": "Sign In",
+      "value": "",
+      "linkText": "",
+      "allPossibleXPaths": [
+        "//button[@id='btnSignIn']"
+      ]
+    }
+  ]
+}

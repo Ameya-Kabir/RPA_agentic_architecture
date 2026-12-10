@@ -1,0 +1,42 @@
+{
+  "browser": "Google Chrome",
+  "URL": "http://localhost:8765/otp.html",
+  "actions": [
+    {
+      "eventType": "Web Set Value",
+      "id": "otpCode",
+      "className": "",
+      "tagName": "INPUT",
+      "cssSelector": "#otpCode",
+      "xPath": "//input[@id='otpCode']",
+      "absXPath": "/html/body/form/input",
+      "name": "otpCode",
+      "iframeIndices": "0",
+      "iframeXPath": "//iframe[@id='Login2FA-IFrame']",
+      "stepName": "Passcode",
+      "value": "605317",
+      "linkText": "",
+      "allPossibleXPaths": [
+        "//input[@id='otpCode']"
+      ]
+    },
+    {
+      "eventType": "Web Click",
+      "id": "btnVerify",
+      "className": "",
+      "tagName": "BUTTON",
+      "cssSelector": "#btnVerify",
+      "xPath": "//button[@id='btnVerify']",
+      "absXPath": "/html/body/form/button",
+      "name": "",
+      "iframeIndices": "0",
+      "iframeXPath": "//iframe[@id='Login2FA-IFrame']",
+      "stepName": "Verify",
+      "value": "",
+      "linkText": "",
+      "allPossibleXPaths": [
+        "//button[@id='btnVerify']"
+      ]
+    }
+  ]
+}

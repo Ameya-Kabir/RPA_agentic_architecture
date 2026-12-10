@@ -21,7 +21,7 @@
 - Contract schema ids, exactly: `af-state/1`, `af-stepdoc/1`, `af-testcases/1`, `af-results/1`.
 - Action vocabulary, exactly: `navigate, click, set_value, get_value, select_option, keypress, scroll, wait, assert, decision, loop, call, extract_table, download, upload, api_call, db_query, file_op, mail_read, mail_send, custom`.
 - Strategy `by`: `id, name, css, xpath, text` (+ `index` for frames only); ≤ 4 strategies; absolute XPath only last. Strategy values may contain `${param}` (parameterized locator, spec section 12).
-- One text rule everywhere: `afcore.classify_text(tag, text) -> "keep" | "replace"` (keep only in `label, button, th, legend, option, title, h1–h6, a`, ≤ 40 chars, no digit, no `@`). One dynamic-value rule: `afcore.is_dynamic_id(value)` (≥ 4 consecutive digits, or a hex/UUID run ≥ 8). Sanitizers and `leak_check.py` both call these; neither re-implements them.
+- One text rule everywhere: `afcore.classify_text(tag, text) -> "keep" | "replace"` (keep only in `label, button, th, legend, option, title, h1–h6` — **not** `a` — ≤ 40 chars, no digit, no `@`). One step-name rule: `afcore.safe_step_name(step_name, tag_name) -> str | None` (spec section 12). One dynamic-value rule: `afcore.is_dynamic_id(value)` (≥ 4 consecutive digits, or a hex/UUID run ≥ 8). Sanitizers and `leak_check.py` both call these; neither re-implements them.
 - One Step Document per project (spec 6.1): order from `01-Resources/raw/journeys.json` when present, overlaps become `call`s, near-duplicates (≥ 80 % signature match) become `Q-`s.
 - Phases, exactly: `intake, requirements, design, implement, test, final, done`. Targets: `java-selenium, playwright, ae`. `max_iterations` default 3. Gate `mode` accepts only `human`.
 - Test method binding: `tcNNN_<camelCase>`; regex `void tc(\d{3})_`.
@@ -186,6 +186,19 @@ Automation_Architecture/
 - [ ] **Step 2–4:** FAIL → implement → PASS.
 - [ ] **Step 5: Commit** `feat(orchestrator): workspace init and state machine`.
 
+### Task 6b: Owner literals (added 2026-11-22, controller ruling)
+
+**Files:**
+- Modify: `P/skills/af-standards-core/scripts/{validate_contract.py,leak_check.py}`, their tests, `P/skills/af-standards-core/references/contracts.md`, `…/references/core-rules.md`
+
+**Interfaces:**
+- Consumes: spec 7.4 "Owner literals"; `afcore.is_dynamic_id`.
+- Produces: `validate_stepdoc` accepts optional top-level `owner_literals: list[str]` and reports `V15` (error) for an entry that is not a string, is empty, is longer than 40 chars, contains a digit or `@`, or `is_dynamic_id`. `leak_check.scan(project_root, values, owner_literals: frozenset[str] = frozenset())` drops values exactly equal to an owner literal. The CLI reads `owner_literals` from `<root>/02-Design/step-document.json` when that file exists and is valid; when it is invalid, no literals apply and the CLI prints `LK3 warn <path>: step document invalid, owner literals ignored`.
+
+- [ ] **Step 1: Failing tests:** `test_v15_owner_literal_rules` (digit, `@`, 41 chars, dynamic id, non-string each flagged; `"Sign Out"` clean); `test_owner_literal_exact_match_excluded` (raw link text "Sign Out" collected, owner literal "Sign Out", stepdoc contains it → no LK1); `test_owner_literal_near_match_still_flagged` ("Sign Out Now" in output still LK1 when it is a collected value); `test_invalid_stepdoc_ignores_literals` (LK3 warn, LK1 still raised).
+- [ ] **Step 2–4:** FAIL → implement → PASS. Document `V15`, `LK3` and owner literals in contracts.md and core-rules.md (rule 3 bullet: owner literals are the only way a link word passes the leak check).
+- [ ] **Step 5: Commit** `feat(core): owner literals in step document and leak check`.
+
 ---
 
 ## Milestone 3 — Intake (`af-intake`)
@@ -202,12 +215,12 @@ Automation_Architecture/
   - `clean_actions(actions: list[dict]) -> tuple[list[dict], dict]` → kept actions and drop counts `{"echo": n, "overlay": n, "collapsed": n}`. Rules: drop locator-less events (only `eventType`/`value`); drop clicks whose `id` or `className` matches `(?i)overlay|loading|spinner`; collapse a click immediately followed by Set Value on the same element into the Set Value; collapse a `LABEL` click immediately followed by a click on its input into one click.
   - `rank_strategies(action: dict, used: set[str]) -> tuple[list[dict], list[dict]]` → strategies and new step inputs. Order: `id` (not `afcore.is_dynamic_id`), `name`, stable XPaths from `allPossibleXPaths` (attributes among `placeholder, name, id, aria-*, title, type` with no dynamic value; prefer ones with 2 attributes, then form-scoped), `css` without `nth-of-type`, `absXPath` last; dedupe; max 4. Each candidate passes through `parameterize_text(strategy, tag, used)`.
   - `parameterize_text(strategy: dict, tag: str, used: set[str]) -> tuple[dict | None, str | None]` — a text/`@title` predicate literal that `classify_text` keeps stays; otherwise it is replaced by `${<name>}` (name from the element: `row_key`, `row_key_2` …) and the name is returned as a new step input; a strategy whose only discriminator was such a literal and that has no column/role anchor left is dropped (`None`).
-  - `safe_step_name(step_name: str | None, collected_literals: set[str]) -> str | None` (spec 12 rule)
+  - (step names: use `afcore.safe_step_name(step_name, tag_name)` — do not re-implement)
   - `signature(action: dict) -> str` (frame chain + best stable strategy; never a value)
   - `remove_overlaps(modules: list[dict]) -> tuple[list[dict], list[str]]` (spec 6.1 step 3; returns notes) and `near_duplicates(modules: list[dict], threshold: float = 0.8) -> list[tuple[str, str, float]]` (`difflib.SequenceMatcher` on signature lists)
   - `read_manifest(raw_dir: str) -> list[dict] | None` (`journeys.json`)
   - `frames_of(action: dict) -> list[dict]` (`iframeXPath` → xpath strategy; else `iframeIndices` → `{"by": "index", "value": int}`; split on `,` for nesting)
-  - `placeholder_name(action: dict, used: set[str], collected_literals: set[str]) -> str` (snake_case of `safe_step_name(...)` → `id` (not dynamic) → `name` → `<tag>_<n>`; suffix `_2`… when used)
+  - `placeholder_name(action: dict, used: set[str]) -> str` (snake_case of `afcore.safe_step_name(action.get("stepName"), action.get("tagName"))` → `id` (not dynamic) → `name` → `<tag>_<n>`; suffix `_2`… when used)
   - `sanitize_url(url: str) -> str` (Safe Links unwrap, keep scheme+host+path)
   - `journey_to_module(journey: dict, module_id: str, source: str, used: set[str]) -> tuple[dict, dict, list[dict], dict]` → module, locators, parameters, drop counts
   - `build_stepdoc(paths: list[str], project: str, manifest: list[dict] | None = None) -> tuple[dict, str]` → **one** step doc for all files (`meta.status = "draft"`; order and module names from the manifest when given, else from `paths` plus a `Q-` asking the owner to confirm the order; then `remove_overlaps`; each near-duplicate pair → `Q-`) and intake-notes Markdown (sources, sanitized URLs, drop counts, overlaps replaced by calls, near-duplicates, parameterized/dropped strategies, `custom` steps, open questions)
@@ -230,6 +243,28 @@ Automation_Architecture/
 
 - [ ] **Step 1: Failing tests:** `test_text_in_td_replaced`; `test_label_text_kept`; `test_text_with_digits_replaced_even_in_label`; `test_value_attr_cleared`; `test_script_body_and_comments_dropped`; `test_href_query_dropped`; `test_inventory_finds_inputs_and_frames`; `test_check_locators_flags_missing`; `test_sanitized_html_passes_leak_check` (raw fixture in `raw/`, sanitized copy in `sanitized/` → `leak_check.scan` finds nothing).
 - [ ] **Step 2–4:** FAIL → implement (`html.parser`) → PASS. **Step 5: Commit** `feat(intake): html sanitizer and locator inventory`.
+
+### Task 8b: Close the two remaining gate gaps (added 2026-11-25, breaker ruling after Task 8's fifth fix round)
+
+**Files:**
+- Modify: `P/skills/af-standards-core/scripts/{afcore.py,leak_check.py}` and their tests; `P/skills/af-intake/scripts/tests/{test_sanitize_html.py,test_html_inventory.py}` (regression tests only).
+
+**Interfaces:**
+- Consumes: `afcore.canon`, `leak_check.ValueMatcher`, `leak_check.rendered_text` (returns views J, S).
+- Produces:
+  - `afcore.canon` additionally removes every character with `unicodedata.category(c) == "Cf"` and the default-ignorable code points U+034F, U+115F, U+1160, U+3164, U+FFA0, U+FE00–U+FE0F, U+E0100–U+E01EF.
+  - `ValueMatcher.hits(..., html=True)` adds a whitespace-free comparison: view J with all whitespace removed is searched for `canon(v)` with all whitespace removed, whenever that string is at least `MIN_LEN` long, with the owner-literal exemption applied in the same whitespace-free form. This is in addition to the existing raw, canon, J and S matching. It is never a replacement.
+
+- [ ] **Step 1: Failing tests** (synthetic, from the reviewer's probes `probe11.py` and `probe12.py`):
+  - `test_mixed_boundary_join_caught`:
+    - `<td>Kim Lee</td>` with `<button>Kim<br>L<b></b>ee</button>`
+    - `<td>Ann KimLee</td>` with `<label>Ann</label><label>Kim<b></b>Lee</label>`
+    - the `<select><option>Kim</option><option>L<b></b>ee</option>` case
+    - Each case is asserted on the gate, the sanitizer and inventory stdout.
+  - `test_invisible_format_chars_stripped`: LRM, RLM, U+2061, U+2063, U+180E, U+034F, U+202A and U+2066 between `Kim` and `Lee`, asserted on canon, the gate, the sanitizer and inventory stdout.
+  - `test_owner_literal_whitespace_free_exemption`.
+- [ ] **Step 2–4:** Run the tests and see them FAIL, implement, then run them again and see them PASS. All three intake fixtures must keep `fallback_strict=0`; report it if any changes. The counts-only real-data journey smoke must still give no J4, validate exit 0 and leak exit 0.
+- [ ] **Step 5: Commit** `fix(core): whitespace-free rendered match; strip all format characters`.
 
 ### Task 9: `render_stepdoc.py`
 

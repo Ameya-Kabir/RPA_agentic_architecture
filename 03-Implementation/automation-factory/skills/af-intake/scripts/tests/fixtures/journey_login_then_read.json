@@ -1,0 +1,30 @@
+{
+  "browser": "Google Chrome",
+  "URL": "https://portal.example.test/app/login.asp?ticket=f00dcafe99",
+  "actions": [
+    {"eventType": "Web Set Value", "id": "Account_ID", "className": "login-text", "tagName": "INPUT",
+     "cssSelector": "#Account_ID", "xPath": "//*[@id=\"Account_ID\"]", "absXPath": "/html/body/form/div[1]/input",
+     "name": "Account_ID", "iframeIndices": "", "iframeXPath": "", "stepName": "User ID", "value": "user-y2",
+     "linkText": "", "allPossibleXPaths": ["//input[@id='Account_ID']",
+       "//form[@name='loginForm']//input[@name='Account_ID']", "//input[@name='Account_ID' and @type='text']"]},
+    {"value": "user-y2"},
+    {"eventType": "Web Set Value", "id": "Account_PWD", "className": "login-text", "tagName": "INPUT",
+     "cssSelector": "#Account_PWD", "xPath": "//*[@id=\"Account_PWD\"]", "absXPath": "/html/body/form/div[2]/input",
+     "name": "Account_PWD", "iframeIndices": "", "iframeXPath": "", "stepName": "Password", "value": "Pw-Other#77",
+     "linkText": "", "allPossibleXPaths": ["//input[@id='Account_PWD']",
+       "//input[@name='Account_PWD' and @type='password']"]},
+    {"eventType": "Web Click", "id": "", "className": "btn btn-login", "tagName": "BUTTON",
+     "cssSelector": "button.btn-login", "xPath": "//button[text()='Sign In']", "absXPath": "/html/body/form/button",
+     "name": "", "iframeIndices": "", "iframeXPath": "", "stepName": "Sign In", "value": "", "linkText": "",
+     "allPossibleXPaths": ["//button[text()='Sign In']", "//button[@type='submit']"]},
+    {"eventType": "Web Click", "id": "row_59310", "className": "grid-row", "tagName": "TD",
+     "cssSelector": "#row_59310", "xPath": "//td[contains(text(),'Kim Lee Ray')]",
+     "absXPath": "/html/body/div[2]/table/tbody/tr[3]/td[1]", "name": "", "iframeIndices": "", "iframeXPath": "",
+     "stepName": "Kim Lee Ray", "value": "", "linkText": "",
+     "allPossibleXPaths": ["//td[contains(text(),'Kim Lee Ray')]", "//*[@id='row_59310']"]},
+    {"eventType": "Web Get Value", "id": "patientName", "className": "hdr-name", "tagName": "SPAN",
+     "cssSelector": "#patientName", "xPath": "//span[@id='patientName']", "absXPath": "/html/body/div[3]/span[1]",
+     "name": "", "iframeIndices": "", "iframeXPath": "", "stepName": "Patient Name", "value": "Ray, Kim L",
+     "linkText": "", "allPossibleXPaths": ["//span[@id='patientName']"]}
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "af-testcases/1",
+  "cases": [
+    {"id": "TC-001", "title": "Login with valid credentials reaches the in-basket",
+     "reqs": ["REQ-001"], "kind": "happy", "priority": "P1", "origin": "requirements",
+     "inputs": {"portal_url": "http://localhost/fixture/login.html", "portal_credentials.username": "tester-01"},
+     "page_states": {"LOC_inbox_empty": "absent", "LOC_inbox_rows": "rows:1"},
+     "expected": "Flow passes MOD_login and reaches MOD_inbox", "status": "approved"},
+    {"id": "TC-002", "title": "Three in-basket rows are each read once",
+     "reqs": ["REQ-002"], "kind": "happy", "priority": "P1", "origin": "requirements",
+     "inputs": {"portal_url": "http://localhost/fixture/login.html", "portal_credentials.username": "tester-01"},
+     "page_states": {"LOC_inbox_empty": "absent", "LOC_inbox_rows": "rows:3",
+                     "LOC_row_patient_name": "value:Test Patient A"},
+     "expected": "MOD_referral_row runs 3 times and patient_name is captured for each row", "status": "approved"}
+  ]
+}

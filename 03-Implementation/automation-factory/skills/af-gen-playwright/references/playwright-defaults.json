@@ -1,0 +1,13 @@
+{
+  "java_release": 17,
+  "playwright": "1.65.2",
+  "junit": "5.14.5",
+  "slf4j": "2.0.20",
+  "logback": "1.6.8",
+  "jackson": "2.23.0",
+  "shade_plugin": "3.6.2",
+  "surefire_plugin": "3.6.1",
+  "compiler_plugin": "3.16.0",
+  "maven": "3.9.16",
+  "maven_sha256": "5af3b743dd8b876b5c45da33b676251e5f1687712644abb4ee519ca56e1d89ce"
+}

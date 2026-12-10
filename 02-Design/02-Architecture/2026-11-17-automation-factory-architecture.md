@@ -157,9 +157,15 @@ carry no page-boundary events.
    actions begin with (or contain) the full action-signature sequence of an earlier module, that run is replaced by
    `call <earlier module>`. Example: `LoginToPatientInformation` becomes `call MOD_login`, `call MOD_otp`, then its
    own remaining steps. Sequences are compared on signatures, never on values.
-4. **Near-duplicates.** Two files whose signature sequences are ≥ 80 % equal (e.g. `Sort` and `Sort_NEW`) are both
-   kept. Intake raises a `Q-` asking which one is current, and does not guess.
-5. Events with no `eventType` (value echoes) are dropped and counted in `intake-notes.md`.
+4. **Near-duplicates.** Two files whose signature sequences are ≥ 60 % equal, **or** whose file stems differ only by
+   a suffix (`_new`, `_old`, `_copy`, `_v<n>`, a 6–8 digit date; case-insensitive), are both kept. Example:
+   `Sort` / `Sort_NEW`. Intake raises a `Q-` asking which one is current, and does not guess. Asking costs the
+   owner one answer; a wrong guess costs a wrong bot. (Lowered from 80 % on 2026-11-22: real recordings of the same
+   screen compared at 0.44–0.67.)
+5. **Parameters per recorded value.** Within a module, every strategy that carried the same recorded literal shares
+   one parameter, named after its locator (`<locator>_text`, `_2` … on a clash). The literal-to-parameter mapping
+   lives only in memory during conversion and is never written.
+6. Events with no `eventType` (value echoes) are dropped and counted in `intake-notes.md`.
 
 ### 6.2 Why one intake skill, not three
 
@@ -236,8 +242,9 @@ The layout mirrors the owner's own folder convention:
   needs `gates.design.status == "approved"`; `requirements→design` needs `gates.requirements.status == "approved"`.
 - `gates.*.mode` is `human` in this release. `auto` is reserved for the agentic release (section 13);
   `af_state.py` rejects `auto` today.
-- `af_state.py` subcommands: `init`, `show`, `advance <phase>`, `approve <gate>`, `iterate`, `log <event>`. Every
-  write validates the schema and the move.
+- `af_state.py` subcommands: `init`, `show`, `advance <phase>`, `approve <gate>`, `iterate`, `log <event>`,
+  `domain-skills <a,b|none>` (sets `kb.domain_skills` to the owner's choice, names validated against the installed
+  skills, logged). Every write validates the schema and the move.
 
 ### 7.4 Step Document (schema `af-stepdoc/1`) — the hub
 
@@ -298,6 +305,12 @@ extract_table, download, upload, api_call, db_query, file_op, mail_read, mail_se
   XPath (`/html/body/...`) is allowed only as the last strategy.
 - `value` never holds a literal recorded value: only `${parameter}`, `${parameter.field}`, `${output_name}`, or an
   invented constant the owner approved (marked `"literal": true`).
+- **Owner literals** (top-level `"owner_literals": ["Sign Out", "Logout"]`, optional): fixed UI words the owner
+  approved, typically link texts that intake had to parameterize (section 12). Only the owner adds an entry, at a
+  gate; af-requirements then rewrites the parameterized strategy with the literal word and removes the parameter.
+  Each entry is ≤ 40 chars, has no digit and no `@`, and is not `is_dynamic_id` (`validate_contract.py` `V15`).
+  `leak_check.py` treats a collected value that **exactly** equals an owner literal as not recorded data; anything
+  else (a longer string containing it, a near match) is still checked.
 
 ### 7.5 `requirements.md`
 
@@ -329,6 +342,9 @@ Markdown with fixed sections and ID tables that scripts parse with `^\| (REQ|GAP
 ```
 
 - `kind` ∈ `happy, negative, edge, corner, regression`. `origin` ∈ `requirements, test-iteration-<n>`.
+- `status` ∈ `draft, approved`. A case is born `draft`; only the owner's explicit yes (at a gate, or in af-test's
+  one batched question about new cases) makes it `approved`. A `draft` case left at the end is a finding
+  (`trace_check.py` `TR6`, warn) and blocks the final package.
 - `page_states` drive both test layers (section 11): `present | absent | rows:<n> | value:<invented> | error:<type>`
   where `<type>` ∈ `timeout, stale, not_clickable, session_expired`.
 - Inputs and values are **invented**; `leak_check.py` fails if any value equals a value recorded in a raw input.
@@ -462,7 +478,13 @@ Technology-neutral rules, taken from what `ps-workflow-standards` already teache
    `_credentials`.
 3. Secrets and PHI: never in a file, log, note, test, fixture, report or commit; credentials only as secret
    parameters; recorded values replaced at intake; `leak_check.py` before every phase gate and before final.
-4. Contracts: the schemas in section 7; `validate_contract.py <file>` validates by `schema` field.
+4. Contracts: the schemas in section 7; `validate_contract.py <file>` validates by `schema` field. **Deliberate
+   exception to the precedence below:** running `validate_contract.py` after a contract write and `leak_check.py`
+   before a gate or hand-off cannot be waived by anyone, the owner included (both are read-only and take seconds).
+   The owner may still decide what to do about a finding.
+   - Owner literals: the owner may mark a fixed UI word or an invented constant as `"literal": true` (spec 7.4,
+     section 12). That is classifying UI chrome, not lifting rule 3; it never applies to user ids, one-time codes,
+     e-mail addresses, patient data or dynamic ids.
 5. Traceability: section 7.7; `trace_check.py` before final.
 6. Questions: batch them; one message per gate; blocking questions stop the gate.
 7. Honest verdicts: every test report states what the simulation cannot prove.
@@ -522,7 +544,7 @@ the reason — never silently passed.
    characters, date/locale formats, partial download, re-run after crash/idempotency, concurrent runs) to the step
    doc; each new relevant case is appended with `origin: test-iteration-N` and listed in `new-cases.md`.
 5. Exit when: all P1 and P2 TCs pass, no new P1/P2 case was added this iteration, `trace_check.py` exit 0,
-   `leak_check.py` exit 0. Else `af_state.py iterate` and back to phase 3. After `max_iterations` (3) stop and
+   `leak_check.py` exit 0 (`LK2`, no recorded values, is accepted only when the input modes are `brd`/`stepdoc`). Else `af_state.py iterate` and back to phase 3. After `max_iterations` (3) stop and
    report to the owner with the open failures.
 
 Every report ends with the "does not prove" column for the layers that ran, and the command to run the automation
@@ -531,14 +553,27 @@ against the real system (owner's action, UAT first).
 ## 12. Security and data handling
 
 - **Journey sanitizing** (`journey_to_stepdoc.py`): every `value` becomes a `${name}` placeholder (name from
-  `stepName`, else `id`/`name`, snake_case); `Web Get Value` keeps only the output field name; the page URL keeps
-  scheme + host + path (query and fragment dropped); a Microsoft Safe Links URL (`*.safelinks.protection.outlook.com`)
-  is unwrapped to its `url` parameter and then reduced the same way; `linkText` HTML is reduced to its visible text
-  when ≤ 40 characters and contains no digit, else dropped.
+  `afcore.safe_step_name`, else `id`/`name`, snake_case); `Web Get Value` keeps only the output field name; the page
+  URL keeps scheme + host + path, with every path segment that `is_dynamic_id` replaced by `{id}` (query and fragment
+  dropped); a Microsoft Safe Links URL (`*.safelinks.protection.outlook.com`) is unwrapped to its `url` parameter and
+  then reduced the same way; `linkText` HTML is reduced to its visible text when `classify_text("a", …)` keeps it,
+  else dropped (with the rule below, link text is never kept, so it is always dropped).
 - **HTML sanitizing** (`sanitize_html.py`): keep tags and attributes used by locators (`id, name, class, type, role,
-  aria-*, data-*, title, placeholder, for, href` path only, `src` path only); clear `value` attributes; keep text in
-  `label, button, th, legend, option, title, h1–h6, a` when ≤ 40 chars without digits or `@`; replace every other
-  text node with `[text]`; drop `<script>` bodies and comments.
+  aria-*, title, placeholder, for`, the test-hook attributes `data-testid, data-test, data-test-id, data-qa, data-cy,
+  data-automation-id`, and `href`/`src` with their value **cleared**); clear `value` attributes; every attribute value
+  must pass `afcore.attr_literal_kind` as "keep"; drop any `id`/`class` token/test-hook value that `is_dynamic_id`;
+  every other `data-*` attribute is dropped and its value is recorded data (collected by the gate); keep text only
+  where `classify_text` keeps it; replace every other text node with `[text]`; drop `<script>`/`<style>` bodies and
+  comments. (Ruling 2026-11-22: free-form `data-*` values and URL path slugs can carry names; journeys, not
+  captured HTML, supply href-based locators.)
+- **Link text is data (ruling 2026-11-17).** `<a>` is **not** a keep tag: in the target portals patient rows are
+  links, so a short, digit-free link text ("Jane Roe") is indistinguishable from a UI label ("LOG IN"). Link-based
+  locators therefore become parameterized (`//a[text()='${link_text}']`); the owner marks a parameter `literal` when
+  it is a fixed UI word. Safety over convenience.
+- **Step names (ruling 2026-11-17).** `afcore.safe_step_name(step_name, tag_name) -> str | None` is the one rule:
+  the recorder's `stepName` is trusted only when the event's `tagName` is a form or label element (`INPUT, SELECT,
+  TEXTAREA, BUTTON, LABEL, TH, LEGEND, OPTION, H1–H6`) **and** it matches `^[A-Za-z][A-Za-z ]{0,30}$`; on any other
+  element (TD, A, DIV, SPAN …) the step name is usually the clicked content and is treated as recorded data.
 - **Recorded data inside selectors.** Journey XPaths often hold data in `text()` / `contains()` / `@title`
   predicates (names, ids, dates), and `stepName`s and element ids can carry digit runs. Rules:
   - A strategy whose literal is a *text* predicate is kept only when the literal passes `classify_text` (below) as
@@ -547,18 +582,42 @@ against the real system (owner's action, UAT first).
     the strategy is dropped.
   - An attribute literal with a dynamic value (`is_dynamic_id`: ≥ 4 digits in a row, or a hex/UUID run ≥ 8) is never
     kept.
-  - `stepName` is used for names and descriptions only when it matches `^[A-Za-z][A-Za-z ]{0,30}$` and is not a
-    collected text literal; otherwise the name falls back to `id` → `name` → `<tag>_<n>`.
+  - `stepName` is used for names and descriptions only when `safe_step_name` returns it; otherwise the name falls
+    back to `id` → `name` → `<tag>_<n>`.
+  - Text-like attribute predicates (`@title, @alt, @placeholder`, and **every `aria-*` attribute not in
+    `afcore.ARIA_TOKEN_ATTRS`**) follow the text rule; `@value` literals are always recorded data (like HTML `value`
+    attributes). `ARIA_TOKEN_ATTRS` is a closed allowlist of enumerated, numeric and id-reference ARIA attributes
+    (e.g. `aria-expanded, aria-hidden, aria-selected, aria-checked, aria-controls, aria-labelledby,
+    aria-describedby, aria-level, aria-rowindex`); an ARIA attribute not on it, including future ones, is treated
+    as text (ruling 2026-11-22). Test-hook `data-*` values must also contain no whitespace.
+  - `@role` literals are kept only when they are a WAI-ARIA role token (a fixed list in `afcore.ARIA_ROLES`);
+    any other role value is recorded data. `@for` literals are kept only when they look like an element id (no
+    whitespace, not dynamic); otherwise they are recorded data. These rules hold in XPath and CSS, in the converter
+    and in `leak_check.py` alike (one shared predicate, ruling 2026-11-22).
 - Strategy values may contain `${param}`. Generators resolve them at run time (`Locators.find(d, id, Map params)`).
 - **One classifier for both directions.** `afcore.classify_text(tag, text) -> "keep" | "replace"` is the single
   rule used by `sanitize_html.py` (what to keep), by journey sanitizing (which text literals to keep), and by
   `leak_check.py` (what counts as recorded data). The rule: keep text in `label, button, th, legend, option, title,
-  h1–h6, a` (and text predicates on those tags) when it is ≤ 40 chars and has no digit or `@`; replace everything
-  else. So html mode can never fail its own leak check.
-- `leak_check.py <project_root>` collects the recorded data from `01-Resources/raw/`: journey `value`s; text
-  literals from every XPath in `allPossibleXPaths`/`xPath` that `classify_text` would replace; `linkText` text;
-  dynamic attribute values; `stepName`s failing the name rule; HTML `value` attributes and text nodes that
-  `classify_text` replaces. It keeps those with ≥ 4 chars and fails if any appears in any other workspace file.
+  h1–h6` (and text predicates on those tags) when it is ≤ 40 chars and has no digit or `@`; replace everything
+  else (including all `<a>` text). So html mode can never fail its own leak check.
+- `leak_check.py <project_root>` collects the recorded data from `01-Resources/raw/` (or `--raw`): journey `value`s;
+  text and text-like attribute literals (`text()`, `contains`, `@title`, `@aria-label`, `@alt`, `@placeholder`) from
+  every XPath in `allPossibleXPaths`/`xPath`/`iframeXPath` that `classify_text` would replace; every `@value`
+  literal; the same attribute literals in `cssSelector` (`[attr='…']`, by the same rules), plus any CSS attribute
+  literal whose attribute is not a stable locator attribute (`id, name, type, placeholder, title, for, role,
+  aria-*` — the same set XPath strategies may use), CSS class tokens that are dynamic, and any quoted or
+  pseudo-class argument outside attribute brackets (`:has-text('…')`, `:-soup-contains(…)`); `linkText` visible text that `classify_text("a", …)` replaces (all of it); dynamic attribute values and
+  dynamic whitespace-separated tokens of `id`/`name`/`className`; `stepName`s that `safe_step_name` rejects; URL
+  query and fragment parameter values (decoded **and** raw as written; a Safe Links `url` parameter is unwrapped and
+  its own query values collected too) and dynamic URL path / route-fragment segments; HTML `value` attributes, text
+  nodes `classify_text` replaces (also whitespace-collapsed), `title`/`aria-label`/`alt`/`placeholder` attribute text
+  the text rule replaces, `href`/`src` query values, dynamic `id`/`class`-token/test-hook values, every other
+  `data-*` value, and every attribute value `afcore.attr_literal_kind` calls "data". It keeps those
+  with ≥ 4 chars and fails if any appears in any other workspace file, also in JSON-escaped (ASCII and non-ASCII),
+  HTML/XML-escaped or URL-encoded (`quote` and `quote_plus`) form.
+- **No silent pass.** A missing raw folder, a `--raw` that is not a folder or is the project root or one of its
+  parents, or a raw folder from which nothing was collected, is a finding (`LK2`: warn by default, error when
+  `--raw` was given). The scan skips `target`, `.git`, `raw`, `node_modules`, `.venv`, `__pycache__`.
 - `01-Resources/raw/` is git-ignored. Samples used to test the factory are **synthetic** (section 14); the real
   `01-Resources/EG_Journey/` files are never committed and never copied into the plugin.
 

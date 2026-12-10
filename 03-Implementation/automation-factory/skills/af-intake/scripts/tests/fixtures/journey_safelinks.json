@@ -1,0 +1,14 @@
+{
+  "browser": "Google Chrome",
+  "URL": "https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fportal.example.test%2Fapp%2Fsignin%2Fstart.asp&data=05%7C02%7Ckim.lee%40mail.example.test&reserved=0",
+  "actions": [
+    {"eventType": "Web Click", "id": "", "className": "cell", "tagName": "TD", "cssSelector": "td.cell",
+     "xPath": "//td[@headers='colName']", "absXPath": "/html/body/table/tbody/tr[1]/td[1]", "name": "",
+     "iframeIndices": "", "iframeXPath": "", "stepName": "Ann Bell", "value": "", "linkText": "",
+     "allPossibleXPaths": ["//td[contains(text(),'Ann Bell')]"]},
+    {"eventType": "Web Click", "id": "", "className": "cell", "tagName": "TD", "cssSelector": "td.cell2",
+     "xPath": "//td[@headers='colDate']", "absXPath": "/html/body/table/tbody/tr[1]/td[2]", "name": "",
+     "iframeIndices": "", "iframeXPath": "", "stepName": "Ann Bell", "value": "", "linkText": "",
+     "allPossibleXPaths": ["//td[contains(text(),'Ann Bell')]"]}
+  ]
+}

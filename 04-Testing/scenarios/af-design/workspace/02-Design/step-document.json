@@ -1,0 +1,909 @@
+{
+  "schema": "af-stepdoc/1",
+  "meta": {
+    "project": "Demo_Clinic_Schedule",
+    "status": "reviewed",
+    "sources": [
+      {
+        "kind": "journey",
+        "file": "Login.json"
+      },
+      {
+        "kind": "journey",
+        "file": "LoginToSchedule.json"
+      },
+      {
+        "kind": "brd",
+        "file": "BRD_Clinic_Reminder_List.md"
+      }
+    ]
+  },
+  "process": {
+    "name": "Demo_Clinic_Schedule",
+    "purpose": "Build tomorrow's appointment reminder call list for one clinic from ClinicDesk as one CSV for the front desk (BRD §1, §2).",
+    "trigger": "schedule",
+    "parameters": [
+      {
+        "name": "portal_url",
+        "type": "string",
+        "required": true,
+        "secret": false,
+        "description": "ClinicDesk address (BRD §3); training tenant now, production address before go-live"
+      },
+      {
+        "name": "front_desk_credentials",
+        "type": "credential",
+        "required": true,
+        "secret": true,
+        "description": "Front-desk service account, user ID and password, from the IT credential store (BRD §2.2, §3)"
+      },
+      {
+        "name": "clinic_code",
+        "type": "string",
+        "required": true,
+        "secret": false,
+        "description": "Clinic whose schedule is read; one clinic per run (BRD §2.4, §3)"
+      },
+      {
+        "name": "appointment_date",
+        "type": "string",
+        "required": true,
+        "secret": false,
+        "description": "The next working day, computed at run time, typed as dd/mm/yyyy (REQ-011, REQ-014)"
+      },
+      {
+        "name": "appointment_row_text",
+        "type": "string",
+        "required": false,
+        "secret": false,
+        "description": "Row selector value of the recorded appointment row locator"
+      },
+      {
+        "name": "reminders_folder",
+        "type": "string",
+        "required": true,
+        "secret": false,
+        "description": "Shared folder where the CSV is written (BRD §3)"
+      },
+      {
+        "name": "front_desk_lead_mail",
+        "type": "string",
+        "required": true,
+        "secret": false,
+        "description": "Front-desk lead mailbox, told when the run fails (BRD §3, §5)"
+      },
+      {
+        "name": "notification_mail_credentials",
+        "type": "credential",
+        "required": true,
+        "secret": true,
+        "description": "Front-desk notification mailbox that sends the failure mail, from the IT credential store (REQ-009)"
+      },
+      {
+        "name": "max_appointments_per_run",
+        "type": "integer",
+        "required": true,
+        "secret": false,
+        "description": "Safety limit on appointments read per run; default 150 (REQ-013)"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "reminder_csv",
+        "type": "file",
+        "description": "CSV of tomorrow's appointments: patient name, contact phone, appointment time, clinician (BRD §2.6, §4)"
+      },
+      {
+        "name": "appointments_written",
+        "type": "integer",
+        "description": "Number of appointments written in this run (BRD §2.7, §4)"
+      }
+    ]
+  },
+  "locators": {
+    "LOC_user_id": {
+      "description": "User ID (input)",
+      "frames": [],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "txtUser"
+        },
+        {
+          "by": "name",
+          "value": "txtUser"
+        },
+        {
+          "by": "xpath",
+          "value": "//form[@name='logon']//input[@name='txtUser']"
+        },
+        {
+          "by": "xpath",
+          "value": "/html/body/form/table/tbody/tr[1]/td[2]/input"
+        }
+      ],
+      "source": "journey:Login.json#0"
+    },
+    "LOC_password": {
+      "description": "Password (input)",
+      "frames": [],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "txtPwd"
+        },
+        {
+          "by": "name",
+          "value": "txtPwd"
+        },
+        {
+          "by": "xpath",
+          "value": "//input[@name='txtPwd' and @type='password']"
+        },
+        {
+          "by": "xpath",
+          "value": "/html/body/form/table/tbody/tr[2]/td[2]/input"
+        }
+      ],
+      "source": "journey:Login.json#2"
+    },
+    "LOC_log_on": {
+      "description": "Log On (button)",
+      "frames": [],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "btnLogon"
+        },
+        {
+          "by": "name",
+          "value": "btnLogon"
+        },
+        {
+          "by": "xpath",
+          "value": "//input[@name='btnLogon' and @type='submit']"
+        },
+        {
+          "by": "xpath",
+          "value": "/html/body/form/table/tbody/tr[3]/td/input"
+        }
+      ],
+      "source": "journey:Login.json#3"
+    },
+    "LOC_menu_schedule": {
+      "description": "Schedule menu item (in frame navFrame)",
+      "frames": [
+        {
+          "by": "xpath",
+          "value": "//frame[@name='navFrame']"
+        }
+      ],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "mnuSchedule"
+        },
+        {
+          "by": "xpath",
+          "value": "//*[@id=\"mnuSchedule\"]"
+        },
+        {
+          "by": "xpath",
+          "value": "//button[@id='mnuSchedule']"
+        },
+        {
+          "by": "xpath",
+          "value": "/html/body/div/ul/li[2]/button"
+        }
+      ],
+      "source": "journey:LoginToSchedule.json#3"
+    },
+    "LOC_clinic_list": {
+      "description": "Clinic list (select, in frame mainFrame)",
+      "frames": [
+        {
+          "by": "xpath",
+          "value": "//frame[@name='mainFrame']"
+        }
+      ],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "ddlClinic"
+        },
+        {
+          "by": "name",
+          "value": "ddlClinic"
+        },
+        {
+          "by": "xpath",
+          "value": "//*[@id=\"ddlClinic\"]"
+        },
+        {
+          "by": "xpath",
+          "value": "/html/body/form/div[1]/select"
+        }
+      ],
+      "source": "journey:LoginToSchedule.json#4"
+    },
+    "LOC_appointment_date": {
+      "description": "Appointment date field (in frame mainFrame)",
+      "frames": [
+        {
+          "by": "xpath",
+          "value": "//frame[@name='mainFrame']"
+        }
+      ],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "txtApptDate"
+        },
+        {
+          "by": "name",
+          "value": "txtApptDate"
+        },
+        {
+          "by": "xpath",
+          "value": "//*[@id=\"txtApptDate\"]"
+        },
+        {
+          "by": "xpath",
+          "value": "/html/body/form/div[2]/input"
+        }
+      ],
+      "source": "journey:LoginToSchedule.json#5"
+    },
+    "LOC_search": {
+      "description": "Search (button, in frame mainFrame)",
+      "frames": [
+        {
+          "by": "xpath",
+          "value": "//frame[@name='mainFrame']"
+        }
+      ],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "btnSearch"
+        },
+        {
+          "by": "name",
+          "value": "btnSearch"
+        },
+        {
+          "by": "xpath",
+          "value": "//input[@name='btnSearch' and @type='button']"
+        },
+        {
+          "by": "xpath",
+          "value": "/html/body/form/div[3]/input"
+        }
+      ],
+      "source": "journey:LoginToSchedule.json#6"
+    },
+    "LOC_appointment_row": {
+      "description": "Appointment row cell in the result grid (in frame mainFrame)",
+      "frames": [
+        {
+          "by": "xpath",
+          "value": "//frame[@name='mainFrame']"
+        }
+      ],
+      "strategies": [
+        {
+          "by": "xpath",
+          "value": "//td[contains(text(),'${appointment_row_text}')]"
+        },
+        {
+          "by": "xpath",
+          "value": "/html/body/div[2]/table/tbody/tr[2]/td[2]"
+        }
+      ],
+      "source": "journey:LoginToSchedule.json#7"
+    },
+    "LOC_patient_name": {
+      "description": "Patient name in the appointment detail (frames mainFrame > detailFrame)",
+      "frames": [
+        {
+          "by": "xpath",
+          "value": "//frame[@name='mainFrame']"
+        },
+        {
+          "by": "xpath",
+          "value": "//iframe[@id='detailFrame']"
+        }
+      ],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "hdrPatient"
+        },
+        {
+          "by": "xpath",
+          "value": "//span[@id='hdrPatient']"
+        },
+        {
+          "by": "css",
+          "value": "#hdrPatient"
+        },
+        {
+          "by": "xpath",
+          "value": "/html/body/div[1]/span[1]"
+        }
+      ],
+      "source": "journey:LoginToSchedule.json#8"
+    },
+    "LOC_appointment_time": {
+      "description": "Appointment time in the appointment detail (frames mainFrame > detailFrame)",
+      "frames": [
+        {
+          "by": "xpath",
+          "value": "//frame[@name='mainFrame']"
+        },
+        {
+          "by": "xpath",
+          "value": "//iframe[@id='detailFrame']"
+        }
+      ],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "hdrApptTime"
+        },
+        {
+          "by": "xpath",
+          "value": "//span[@id='hdrApptTime']"
+        },
+        {
+          "by": "css",
+          "value": "#hdrApptTime"
+        },
+        {
+          "by": "xpath",
+          "value": "/html/body/div[1]/span[2]"
+        }
+      ],
+      "source": "journey:LoginToSchedule.json#9"
+    },
+    "LOC_clinician": {
+      "description": "Clinician in the appointment detail (frames mainFrame > detailFrame)",
+      "frames": [
+        {
+          "by": "xpath",
+          "value": "//frame[@name='mainFrame']"
+        },
+        {
+          "by": "xpath",
+          "value": "//iframe[@id='detailFrame']"
+        }
+      ],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "hdrClinician"
+        },
+        {
+          "by": "xpath",
+          "value": "//span[@id='hdrClinician']"
+        },
+        {
+          "by": "css",
+          "value": "#hdrClinician"
+        },
+        {
+          "by": "xpath",
+          "value": "/html/body/div[1]/span[3]"
+        }
+      ],
+      "source": "journey:LoginToSchedule.json#10"
+    },
+    "LOC_contact_phone": {
+      "description": "Contact phone in the appointment detail (frames mainFrame > detailFrame)",
+      "frames": [
+        {
+          "by": "xpath",
+          "value": "//frame[@name='mainFrame']"
+        },
+        {
+          "by": "xpath",
+          "value": "//iframe[@id='detailFrame']"
+        }
+      ],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "hdrPhone"
+        },
+        {
+          "by": "xpath",
+          "value": "//span[@id='hdrPhone']"
+        },
+        {
+          "by": "css",
+          "value": "#hdrPhone"
+        },
+        {
+          "by": "xpath",
+          "value": "/html/body/div[1]/span[4]"
+        }
+      ],
+      "source": "journey:LoginToSchedule.json#11"
+    },
+    "LOC_back_to_list": {
+      "description": "Back to list (button, frames mainFrame > detailFrame)",
+      "frames": [
+        {
+          "by": "xpath",
+          "value": "//frame[@name='mainFrame']"
+        },
+        {
+          "by": "xpath",
+          "value": "//iframe[@id='detailFrame']"
+        }
+      ],
+      "strategies": [
+        {
+          "by": "id",
+          "value": "btnBack"
+        },
+        {
+          "by": "name",
+          "value": "btnBack"
+        },
+        {
+          "by": "xpath",
+          "value": "//input[@name='btnBack' and @type='button']"
+        },
+        {
+          "by": "xpath",
+          "value": "/html/body/div[2]/input"
+        }
+      ],
+      "source": "journey:LoginToSchedule.json#13"
+    }
+  },
+  "modules": [
+    {
+      "id": "MOD_build_reminder_list",
+      "name": "Build reminder list",
+      "role": "orchestration",
+      "description": "Run the daily job: sign in, open tomorrow's schedule for the clinic, read every appointment, write the CSV and report the count.",
+      "inputs": [
+        "portal_url",
+        "front_desk_credentials",
+        "clinic_code",
+        "appointment_date",
+        "appointment_row_text",
+        "reminders_folder",
+        "front_desk_lead_mail",
+        "notification_mail_credentials",
+        "max_appointments_per_run"
+      ],
+      "outputs": [
+        "reminder_csv",
+        "appointments_written"
+      ],
+      "on_error": "abort",
+      "steps": [
+        {
+          "id": "MOD_build_reminder_list.S010",
+          "action": "call",
+          "module": "MOD_login",
+          "reqs": [
+            "REQ-001"
+          ]
+        },
+        {
+          "id": "MOD_build_reminder_list.S020",
+          "action": "call",
+          "module": "MOD_open_schedule",
+          "reqs": [
+            "REQ-003"
+          ]
+        },
+        {
+          "id": "MOD_build_reminder_list.S030",
+          "action": "call",
+          "module": "MOD_read_schedule",
+          "reqs": [
+            "REQ-005"
+          ]
+        },
+        {
+          "id": "MOD_build_reminder_list.S040",
+          "action": "call",
+          "module": "MOD_write_reminder_csv",
+          "reqs": [
+            "REQ-006"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "MOD_login",
+      "name": "Sign in",
+      "role": "portal",
+      "description": "Sign in to ClinicDesk with the front-desk service account.",
+      "inputs": [
+        "portal_url",
+        "front_desk_credentials"
+      ],
+      "outputs": [],
+      "on_error": "abort",
+      "steps": [
+        {
+          "id": "MOD_login.S010",
+          "action": "navigate",
+          "value": "${portal_url}",
+          "reqs": [
+            "REQ-002"
+          ]
+        },
+        {
+          "id": "MOD_login.S020",
+          "action": "wait",
+          "condition": "visible",
+          "locator": "LOC_user_id",
+          "timeout_s": 30,
+          "description": "ASM-001: sign-in page loads after navigate; 30 s timeout assumed",
+          "reqs": [
+            "REQ-002"
+          ]
+        },
+        {
+          "id": "MOD_login.S030",
+          "action": "set_value",
+          "locator": "LOC_user_id",
+          "value": "${front_desk_credentials.username}",
+          "reqs": [
+            "REQ-002"
+          ]
+        },
+        {
+          "id": "MOD_login.S040",
+          "action": "set_value",
+          "locator": "LOC_password",
+          "value": "${front_desk_credentials.password}",
+          "reqs": [
+            "REQ-002"
+          ]
+        },
+        {
+          "id": "MOD_login.S050",
+          "action": "click",
+          "locator": "LOC_log_on",
+          "reqs": [
+            "REQ-002"
+          ]
+        },
+        {
+          "id": "MOD_login.S060",
+          "action": "wait",
+          "condition": "visible",
+          "locator": "LOC_menu_schedule",
+          "timeout_s": 30,
+          "description": "ASM-002: ClinicDesk home (menu frame navFrame) loads after Log On; 30 s timeout assumed",
+          "reqs": [
+            "REQ-002"
+          ]
+        },
+        {
+          "id": "MOD_login.S070",
+          "action": "decision",
+          "condition": "present:LOC_menu_schedule",
+          "description": "BRD §5: sign-in failed when the menu never shows; stop and email the lead",
+          "branches": [
+            {
+              "when": "true",
+              "goto": "next"
+            },
+            {
+              "when": "false",
+              "goto": "MOD_notify_failure"
+            }
+          ],
+          "reqs": [
+            "REQ-009"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "MOD_open_schedule",
+      "name": "Open tomorrow's schedule",
+      "role": "portal",
+      "description": "Open Schedule from the menu, pick the clinic, enter the next working day and search.",
+      "inputs": [
+        "clinic_code",
+        "appointment_date"
+      ],
+      "outputs": [],
+      "on_error": "abort",
+      "steps": [
+        {
+          "id": "MOD_open_schedule.S010",
+          "action": "click",
+          "locator": "LOC_menu_schedule",
+          "reqs": [
+            "REQ-003"
+          ]
+        },
+        {
+          "id": "MOD_open_schedule.S020",
+          "action": "wait",
+          "condition": "visible",
+          "locator": "LOC_clinic_list",
+          "timeout_s": 30,
+          "description": "ASM-003: schedule search form (frame mainFrame) loads after the Schedule menu click; 30 s timeout assumed",
+          "reqs": [
+            "REQ-003"
+          ]
+        },
+        {
+          "id": "MOD_open_schedule.S030",
+          "action": "select_option",
+          "locator": "LOC_clinic_list",
+          "value": "${clinic_code}",
+          "reqs": [
+            "REQ-004"
+          ]
+        },
+        {
+          "id": "MOD_open_schedule.S040",
+          "action": "set_value",
+          "locator": "LOC_appointment_date",
+          "value": "${appointment_date}",
+          "reqs": [
+            "REQ-004",
+            "REQ-011",
+            "REQ-014"
+          ]
+        },
+        {
+          "id": "MOD_open_schedule.S050",
+          "action": "click",
+          "locator": "LOC_search",
+          "reqs": [
+            "REQ-004"
+          ]
+        },
+        {
+          "id": "MOD_open_schedule.S060",
+          "action": "wait",
+          "condition": "visible",
+          "locator": "LOC_appointment_row",
+          "timeout_s": 30,
+          "description": "ASM-004: result grid rows load after Search; 30 s timeout assumed",
+          "reqs": [
+            "REQ-004"
+          ]
+        },
+        {
+          "id": "MOD_open_schedule.S070",
+          "action": "decision",
+          "condition": "present:LOC_appointment_row",
+          "description": "BRD §5: no appointments tomorrow: write no file and report 0; how the bot tells an empty day from a grid that did not load is Q-007",
+          "branches": [
+            {
+              "when": "true",
+              "goto": "next"
+            },
+            {
+              "when": "false",
+              "goto": "MOD_write_reminder_csv.S020"
+            }
+          ],
+          "reqs": [
+            "REQ-008"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "MOD_read_schedule",
+      "name": "Read the schedule",
+      "role": "portal",
+      "description": "Read every appointment of the result grid; the whole day is on one page.",
+      "inputs": [
+        "max_appointments_per_run"
+      ],
+      "outputs": [],
+      "on_error": "abort",
+      "steps": [
+        {
+          "id": "MOD_read_schedule.S010",
+          "action": "loop",
+          "over": "rows:LOC_appointment_row",
+          "body": "MOD_read_appointment",
+          "max": "${max_appointments_per_run}",
+          "description": "BRD §2.5: for each appointment in the grid; one page holds the whole day and the loop ends after the last row (REQ-012); at most max_appointments_per_run, above it stop and email the lead (REQ-013)",
+          "reqs": [
+            "REQ-005",
+            "REQ-012",
+            "REQ-013"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "MOD_read_appointment",
+      "name": "Read one appointment",
+      "role": "portal",
+      "description": "Open one appointment, read its four detail fields, go back to the grid.",
+      "inputs": [
+        "appointment_row_text"
+      ],
+      "outputs": [
+        "patient_name",
+        "appointment_time",
+        "clinician",
+        "contact_phone"
+      ],
+      "on_error": "abort",
+      "steps": [
+        {
+          "id": "MOD_read_appointment.S010",
+          "action": "click",
+          "locator": "LOC_appointment_row",
+          "reqs": [
+            "REQ-005"
+          ]
+        },
+        {
+          "id": "MOD_read_appointment.S020",
+          "action": "wait",
+          "condition": "visible",
+          "locator": "LOC_patient_name",
+          "timeout_s": 30,
+          "description": "ASM-005: appointment detail (inner frame detailFrame) loads after the row click; 30 s timeout assumed",
+          "reqs": [
+            "REQ-005"
+          ]
+        },
+        {
+          "id": "MOD_read_appointment.S030",
+          "action": "get_value",
+          "locator": "LOC_patient_name",
+          "output": "patient_name",
+          "reqs": [
+            "REQ-005",
+            "REQ-010"
+          ]
+        },
+        {
+          "id": "MOD_read_appointment.S040",
+          "action": "get_value",
+          "locator": "LOC_appointment_time",
+          "output": "appointment_time",
+          "reqs": [
+            "REQ-005",
+            "REQ-010"
+          ]
+        },
+        {
+          "id": "MOD_read_appointment.S050",
+          "action": "get_value",
+          "locator": "LOC_clinician",
+          "output": "clinician",
+          "reqs": [
+            "REQ-005",
+            "REQ-010"
+          ]
+        },
+        {
+          "id": "MOD_read_appointment.S060",
+          "action": "get_value",
+          "locator": "LOC_contact_phone",
+          "output": "contact_phone",
+          "reqs": [
+            "REQ-005",
+            "REQ-010"
+          ]
+        },
+        {
+          "id": "MOD_read_appointment.S070",
+          "action": "click",
+          "locator": "LOC_back_to_list",
+          "reqs": [
+            "REQ-005"
+          ]
+        },
+        {
+          "id": "MOD_read_appointment.S080",
+          "action": "wait",
+          "condition": "visible",
+          "locator": "LOC_appointment_row",
+          "timeout_s": 30,
+          "description": "ASM-006: result grid shows again after Back to list; 30 s timeout assumed",
+          "reqs": [
+            "REQ-005"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "MOD_write_reminder_csv",
+      "name": "Write the reminder CSV",
+      "role": "file",
+      "description": "Write the CSV of the appointments read and report how many were written.",
+      "inputs": [
+        "reminders_folder",
+        "clinic_code",
+        "appointment_date"
+      ],
+      "outputs": [
+        "reminder_csv",
+        "appointments_written"
+      ],
+      "on_error": "abort",
+      "steps": [
+        {
+          "id": "MOD_write_reminder_csv.S010",
+          "action": "file_op",
+          "description": "BRD §2.6: write all appointments to one CSV (patient name, contact phone, appointment time, clinician) in reminders_folder, named reminders_<clinic_code>_<yyyy-mm-dd>.csv, UTF-8 with a header row; a re-run the same day replaces the file; no file when there are no appointments (BRD §5) and no partial file after a failure (REQ-016)",
+          "reqs": [
+            "REQ-006",
+            "REQ-010",
+            "REQ-015",
+            "REQ-016"
+          ]
+        },
+        {
+          "id": "MOD_write_reminder_csv.S020",
+          "action": "custom",
+          "description": "BRD §2.7: report appointments_written, the number of appointments written (0 when there were none)",
+          "reqs": [
+            "REQ-007",
+            "REQ-008"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "MOD_notify_failure",
+      "name": "Notify failure",
+      "role": "mail",
+      "description": "Tell the front-desk lead that today's list was not built.",
+      "inputs": [
+        "front_desk_lead_mail",
+        "notification_mail_credentials"
+      ],
+      "outputs": [],
+      "on_error": "abort",
+      "steps": [
+        {
+          "id": "MOD_notify_failure.S010",
+          "action": "mail_send",
+          "description": "BRD §5: email front_desk_lead_mail from the notification mailbox that the reminder list was not built and why (sign-in failed, limit reached, run failed); no patient data in the mail (BRD §5)",
+          "reqs": [
+            "REQ-009",
+            "REQ-010",
+            "REQ-013",
+            "REQ-016"
+          ]
+        }
+      ]
+    }
+  ],
+  "flow": [
+    "MOD_build_reminder_list"
+  ],
+  "open_questions": [
+    {
+      "id": "Q-001",
+      "text": "BRD §3 names the front-desk lead mailbox, but not the mailbox that sends the failure mail. Which one sends it? (answered 2026-11-25: see REQ-009)",
+      "blocking": false
+    },
+    {
+      "id": "Q-007",
+      "text": "ClinicDesk's page for a day with no appointments was not recorded. Can you record one, so the bot can tell 'no appointments' from 'the grid did not load'?",
+      "blocking": false
+    },
+    {
+      "id": "Q-008",
+      "text": "The recorded row locator picks one appointment by its text. Can you capture the result grid page (html), so the loop can address every row without it?",
+      "blocking": false
+    }
+  ]
+}
